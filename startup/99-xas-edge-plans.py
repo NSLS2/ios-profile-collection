@@ -20,11 +20,53 @@ def _close_valves():
     yield from bps.abs_set(valve_mir3_close, 1, wait=True)
 
 
+def _set_if_given(signal, value):
+    '''Set the signal and wait for it, unless the value was not given.'''
+    if value is not None:
+        yield from bps.abs_set(signal, value, wait=True)
+
+
 def _set_amplifier(gain_signal, gain, decade_signal, decade):
-    if gain is not None:
-        yield from bps.abs_set(gain_signal, gain, wait=True)
-    if decade is not None:
-        yield from bps.abs_set(decade_signal, decade, wait=True)
+    yield from _set_if_given(gain_signal, gain)
+    yield from _set_if_given(decade_signal, decade)
+
+
+def _set_roi_windows(pfy_min_x, pfy_size_x, ipfy_min_x, ipfy_size_x):
+    '''The windows of the Xspress3 ROIs 4 (PFY) and 3 (IPFY), in channels.'''
+    for signal, value in ((xs3.channel01.mcaroi04.min_x, pfy_min_x),
+                          (xs3.channel01.mcaroi04.size_x, pfy_size_x),
+                          (xs3.channel01.mcaroi03.min_x, ipfy_min_x),
+                          (xs3.channel01.mcaroi03.size_x, ipfy_size_x)):
+        yield from _set_if_given(signal, value)
+
+
+def _set_decades_again(sampledecade, aumeshdecade, pd_decade):
+    '''The decades are set once more after the other detector settings, as in edge_ascan.'''
+    for signal, value in ((sample_sclr_decade, sampledecade),
+                          (aumesh_sclr_decade, aumeshdecade),
+                          (pd_sclr_decade, pd_decade)):
+        yield from _set_if_given(signal, value)
+
+
+def _set_edge_hints():
+    '''What the tables and plots show: the four ROI totals and scaler channels 2 to 4 are hinted,
+    then ROIs 1 and 2 and scaler channel 2 go back to normal.'''
+    for channel in ['channel01.mcaroi01.total_rbv', 'channel01.mcaroi02.total_rbv',
+                    'channel01.mcaroi03.total_rbv', 'channel01.mcaroi04.total_rbv']:
+        getattr(xs3, channel).kind = 'hinted'
+    for channel in ['channel01.mcaroi01.total_rbv', 'channel01.mcaroi02.total_rbv']:
+        getattr(xs3, channel).kind = 'normal'
+    for channel in ['channels.chan2', 'channels.chan3', 'channels.chan4']:
+        getattr(sclr, channel).kind = 'hinted'
+    for channel in ['channels.chan2']:
+        getattr(sclr, channel).kind = 'normal'
+
+
+def _repeat_position(sample_pos, j, scan_count, intervals):
+    '''The position of repeat j: the repeats are spread around sample_pos, or the sample is not moved.'''
+    if sample_pos is None:
+        return None
+    return sample_pos + (j - ((scan_count - 1) / 2)) * intervals
 
 
 def _align_beam(e_align, epu_table, epu_offset, m1b1_sp, settle_s):
@@ -105,49 +147,25 @@ def xas_edge_ascan(*, start, stop, velocity, deadband,
     md = ChainMap({} if md is None else md, {'plan_name': 'xas_edge_ascan'})
 
     def scan():
-        if sample_pos is not None:
-            yield from bps.abs_set(ioxas_x, sample_pos, wait=True)
-        if diag3_pos is not None:
-            yield from bps.abs_set(diag3_y, diag3_pos, wait=True)
+        yield from _set_if_given(ioxas_x, sample_pos)
+        yield from _set_if_given(diag3_y, diag3_pos)
         yield from bps.mov(au_mesh, au_mesh_pos)
         yield from _align_beam(e_align, epu_table, epu_offset, m1b1_sp, 30)
 
-        if vortex_pos is not None:
-            yield from bps.abs_set(vortex_x, vortex_pos, wait=True)
+        yield from _set_if_given(vortex_x, vortex_pos)
         yield from _set_amplifier(sample_sclr_gain, samplegain, sample_sclr_decade, sampledecade)
         yield from _set_amplifier(aumesh_sclr_gain, aumeshgain, aumesh_sclr_decade, aumeshdecade)
-        if dwell_s is not None:
-            yield from bps.abs_set(sclr_time, dwell_s, wait=True)
+        yield from _set_if_given(sclr_time, dwell_s)
         yield from _set_amplifier(pd_sclr_gain, pd_gain, pd_sclr_decade, pd_decade)
-        for signal, value in ((xs3.channel01.mcaroi04.min_x, pfy_min_x),
-                              (xs3.channel01.mcaroi04.size_x, pfy_size_x),
-                              (xs3.channel01.mcaroi03.min_x, ipfy_min_x),
-                              (xs3.channel01.mcaroi03.size_x, ipfy_size_x)):
-            if value is not None:
-                yield from bps.abs_set(signal, value, wait=True)
-        # the decades are set once more, as in edge_ascan
-        for signal, value in ((sample_sclr_decade, sampledecade),
-                              (aumesh_sclr_decade, aumeshdecade),
-                              (pd_sclr_decade, pd_decade)):
-            if value is not None:
-                yield from bps.abs_set(signal, value, wait=True)
+        yield from _set_roi_windows(pfy_min_x, pfy_size_x, ipfy_min_x, ipfy_size_x)
+        yield from _set_decades_again(sampledecade, aumeshdecade, pd_decade)
 
         dets = [sclr, xs3, norm_ch4, ring_curr]
-        for channel in ['channel01.mcaroi01.total_rbv', 'channel01.mcaroi02.total_rbv',
-                        'channel01.mcaroi03.total_rbv', 'channel01.mcaroi04.total_rbv']:
-            getattr(xs3, channel).kind = 'hinted'
-        for channel in ['channel01.mcaroi01.total_rbv', 'channel01.mcaroi02.total_rbv']:
-            getattr(xs3, channel).kind = 'normal'
-        for channel in ['channels.chan2', 'channels.chan3', 'channels.chan4']:
-            getattr(sclr, channel).kind = 'hinted'
-        for channel in ['channels.chan2']:
-            getattr(sclr, channel).kind = 'normal'
+        _set_edge_hints()
 
         ret = []
         for j in range(scan_count):
-            if sample_pos is not None:
-                tmp_pos = sample_pos + (j - ((scan_count - 1) / 2)) * intervals
-                yield from bps.abs_set(ioxas_x, tmp_pos, wait=True)
+            yield from _set_if_given(ioxas_x, _repeat_position(sample_pos, j, scan_count, intervals))
             yield from _align_beam(e_align, epu_table, epu_offset, m1b1_sp, 10)
             yield from bps.abs_set(pgm_energy, stop, wait=True)
             yield from bps.sleep(3)
@@ -197,8 +215,7 @@ def xas_pd_ascan(*, start, stop, velocity, deadband,
 
         yield from _set_amplifier(pd_sclr_gain, pd_gain, pd_sclr_decade, pd_decade)
         yield from _set_amplifier(aumesh_sclr_gain, aumeshgain, aumesh_sclr_decade, aumeshdecade)
-        if dwell_s is not None:
-            yield from bps.abs_set(sclr_time, dwell_s, wait=True)
+        yield from _set_if_given(sclr_time, dwell_s)
 
         for channel in ['channels.chan3', 'channels.chan2']:
             getattr(sclr, channel).kind = 'hinted'
