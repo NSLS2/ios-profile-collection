@@ -59,6 +59,58 @@ def wait_for_history(RM, count: int, timeout: float) -> None:
     raise TimeoutError(f"{count} plans were not finished in {timeout:.0f} s")
 
 
+def _check_queue(RM, check: Check, timeout: float) -> None:
+    """Open the environment, run one item of each XAS plan and try a plan outside the allowlist."""
+    from bluesky_queueserver_api.comm_base import RequestFailedError
+
+    if not RM.status()["worker_environment_exists"]:
+        RM.environment_open()
+        RM.wait_for_idle(timeout=timeout)
+    allowed = set(RM.plans_allowed()["plans_allowed"])
+    check(allowed == ALLOWED, f"the group may run exactly {sorted(ALLOWED)} (got {sorted(allowed)})")
+
+    before = RM.status()["items_in_history"]
+    for name, kwargs, repeat in (("xas_edge_ascan", EDGE, 1), ("xas_pd_ascan", PD, 2)):
+        RM.item_add({
+            "name": name, "item_type": "plan", "args": [], "kwargs": kwargs,
+            "meta": {"xas": {"experiment_id": "smoke", "plan": name, "repeat": repeat}},
+        })
+    RM.queue_start()
+    wait_for_history(RM, before + 2, timeout)
+    for item in RM.history_get()["items"][before:]:
+        result = item["result"]
+        check(result.get("exit_status") == "completed", f"{item['name']} completed ({result.get('msg', '')[:80]})")
+
+    try:
+        RM.item_add({"name": "scan", "item_type": "plan", "args": [[], "x", 0, 1, 2]})
+        check(False, "a plan outside the allowlist (scan) is refused")
+    except RequestFailedError:
+        check(True, "a plan outside the allowlist (scan) is refused")
+
+
+def _check_documents(path: pathlib.Path, check: Check) -> None:
+    """The start and stop documents of the last two runs."""
+    docs = documents(path)
+    starts = [d["doc"] for d in docs if d["name"] == "start"][-2:]
+    stops = [d["doc"] for d in docs if d["name"] == "stop"][-2:]
+    check(len(starts) == 2 and len(stops) == 2, "two runs wrote start and stop documents")
+    for start, stop in zip(starts, stops, strict=False):
+        name = start.get("xas", {}).get("plan")
+        check(start.get("plan_name") == name, f"run of {name}: start document has plan_name and meta.xas")
+        check(stop.get("exit_status") == "success", f"run of {name}: exit status success")
+        check(stop.get("num_events", {}).get("primary", 0) > 0, f"run of {name}: primary stream has events")
+    check(starts[0].get("xas", {}).get("repeat") == 1 and starts[1].get("xas", {}).get("repeat") == 2,
+          "meta.xas carries the repeat")
+
+
+def _check_files(data_dir: pathlib.Path, check: Check) -> None:
+    """Every Xspress3 file of the runs is a link to the one shared file."""
+    shared = (data_dir / ".shared" / "xspress3-sim.h5").resolve()
+    links = [p for p in data_dir.rglob("*.h5") if p.is_symlink()]
+    check(bool(links) and all(p.resolve() == shared for p in links),
+          f"the Xspress3 files of the runs ({len(links)}) are links to the one shared file")
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     parser.add_argument("--url", default="http://127.0.0.1:60612")
@@ -68,58 +120,19 @@ def main() -> int:
     parser.add_argument("--timeout", type=float, default=240.0)
     args = parser.parse_args()
 
-    from bluesky_queueserver_api.comm_base import RequestFailedError
     from bluesky_queueserver_api.http import REManagerAPI
 
     check = Check()
     RM = REManagerAPI(http_server_uri=args.url)
     RM.set_authorization_key(api_key=args.api_key)
     try:
-        if not RM.status()["worker_environment_exists"]:
-            RM.environment_open()
-            RM.wait_for_idle(timeout=args.timeout)
-        allowed = set(RM.plans_allowed()["plans_allowed"])
-        check(allowed == ALLOWED, f"the group may run exactly {sorted(ALLOWED)} (got {sorted(allowed)})")
-
-        before = RM.status()["items_in_history"]
-        for name, kwargs, repeat in (("xas_edge_ascan", EDGE, 1), ("xas_pd_ascan", PD, 2)):
-            RM.item_add({
-                "name": name, "item_type": "plan", "args": [], "kwargs": kwargs,
-                "meta": {"xas": {"experiment_id": "smoke", "plan": name, "repeat": repeat}},
-            })
-        RM.queue_start()
-        wait_for_history(RM, before + 2, args.timeout)
-        history = RM.history_get()["items"][before:]
-        for item in history:
-            result = item["result"]
-            check(result.get("exit_status") == "completed", f"{item['name']} completed ({result.get('msg', '')[:80]})")
-
-        try:
-            RM.item_add({"name": "scan", "item_type": "plan", "args": [[], "x", 0, 1, 2]})
-            check(False, "a plan outside the allowlist (scan) is refused")
-        except RequestFailedError:
-            check(True, "a plan outside the allowlist (scan) is refused")
+        _check_queue(RM, check, args.timeout)
     finally:
         RM.close()
-
     if args.documents:
-        docs = documents(args.documents)
-        starts = [d["doc"] for d in docs if d["name"] == "start"][-2:]
-        stops = [d["doc"] for d in docs if d["name"] == "stop"][-2:]
-        check(len(starts) == 2 and len(stops) == 2, "two runs wrote start and stop documents")
-        for start, stop in zip(starts, stops, strict=False):
-            name = start.get("xas", {}).get("plan")
-            check(start.get("plan_name") == name, f"run of {name}: start document has plan_name and meta.xas")
-            check(stop.get("exit_status") == "success", f"run of {name}: exit status success")
-            check(stop.get("num_events", {}).get("primary", 0) > 0, f"run of {name}: primary stream has events")
-        check(starts[0].get("xas", {}).get("repeat") == 1 and starts[1].get("xas", {}).get("repeat") == 2,
-              "meta.xas carries the repeat")
-
+        _check_documents(args.documents, check)
     if args.data_dir:
-        shared = (args.data_dir / ".shared" / "xspress3-sim.h5").resolve()
-        links = [p for p in args.data_dir.rglob("*.h5") if p.is_symlink()]
-        check(bool(links) and all(p.resolve() == shared for p in links),
-              f"the Xspress3 files of the runs ({len(links)}) are links to the one shared file")
+        _check_files(args.data_dir, check)
 
     print("all checks passed" if not check.failures else f"{len(check.failures)} check(s) failed")
     return 1 if check.failures else 0
