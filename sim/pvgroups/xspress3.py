@@ -295,6 +295,26 @@ def _inside(directory: pathlib.Path, candidate: pathlib.Path) -> bool:
     return True
 
 
+def _initial_value(p, short: str) -> tuple[object, dict]:
+    """The starting value of one PV and the ``pvproperty`` arguments that give its type."""
+    if short.startswith("MCA1ROI:") and short.endswith(":Name"):
+        # a string PV (not a char array): 22-xspress3.py tests the truth of the value
+        return f"roi{short.split(':')[1]}", {"dtype": ChannelType.STRING}
+    enum = ENUMS.get(_enum_key(short))
+    if "ArrayData" in short and not short.endswith(".EGU"):
+        return np.zeros(N_BINS, dtype=np.int32), {"dtype": int, "max_length": N_BINS}
+    if enum is not None and not short.endswith(".EGU"):
+        value = 1 if _enum_key(short) in ("enablecallbacks", "arraycallbacks") else 0
+        return value, {"dtype": ChannelType.ENUM, "enum_strings": enum}
+    if _last(short) in SHORT_TEXT:
+        return str(DEFAULTS.get(_last(short), "")), {"dtype": ChannelType.STRING}
+    if p.string or short.endswith(TEXT_ENDINGS):
+        return str(DEFAULTS.get(_last(short), "")), {"dtype": str, "max_length": 256}
+    window = roi_window_default(short)
+    value = DEFAULTS.get(_last(short), 0.0) if window is None else window
+    return value, {"dtype": float if isinstance(value, float) else int}
+
+
 def build() -> type:
     """The flat PVGroup of the simulated Xspress3 (instantiate with ``prefix=""``)."""
     pvs = needed_pvs()
@@ -314,30 +334,7 @@ def build() -> type:
 
     for p in pvs:
         short = _short(p.name)
-        enum = ENUMS.get(_enum_key(short))
-        value: object
-        kwargs: dict = {}
-        if "ArrayData" in short and not short.endswith(".EGU"):
-            value, kwargs = np.zeros(N_BINS, dtype=np.int32), {"dtype": int, "max_length": N_BINS}
-        elif enum is not None and not short.endswith(".EGU"):
-            value = 1 if _enum_key(short) in ("enablecallbacks", "arraycallbacks") else 0
-            kwargs = {"dtype": ChannelType.ENUM, "enum_strings": enum}
-        elif _last(short) in SHORT_TEXT:
-            value = str(DEFAULTS.get(_last(short), ""))
-            kwargs = {"dtype": ChannelType.STRING}
-        elif p.string or short.endswith(TEXT_ENDINGS):
-            value, kwargs = str(DEFAULTS.get(_last(short), "")), {"dtype": str, "max_length": 256}
-        else:
-            value = DEFAULTS.get(_last(short), 0.0)
-            window = roi_window_default(short)
-            if window is not None:
-                value = window
-            if short.startswith("MCA1ROI:") and short.endswith(":Name"):
-                value = ""
-            kwargs = {"dtype": float if isinstance(value, float) else int}
-        if short.startswith("MCA1ROI:") and short.endswith(":Name"):
-            # a string PV (not a char array): 22-xspress3.py tests the truth of the value
-            value, kwargs = f"roi{short.split(':')[1]}", {"dtype": ChannelType.STRING}
+        value, kwargs = _initial_value(p, short)
         prop = pvproperty(name=_escape(p.name), value=value, read_only=p.ro, **kwargs)
         rbv = p.name + "_RBV"
         if not p.ro and rbv in names and _short(p.name) not in ("det1:Acquire", "HDF1:Capture"):
