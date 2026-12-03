@@ -528,121 +528,127 @@ def run_drift_check(
 # Output formatters
 # ---------------------------------------------------------------------------
 
-def _format_human(
-    report: DriftReport,
-    by_device: Dict[str, Set[str]],
-    pvs_a: Set[str],
-    pvs_b: Set[str],
-    strict: bool = False,
-    write_mode: bool = False,
-    use_allowlist: bool = True,
-) -> str:
-    lines: List[str] = []
-    W = 70
+_REPORT_WIDTH = 70
 
-    lines.append("=" * W)
-    lines.append("IOS Sim Drift Check")
-    lines.append("=" * W)
 
-    # --- Load warnings ---
-    if report.load_warnings:
-        lines.append("")
-        lines.append("  FAIL  Device file load errors (profile changes may be unreachable):")
-        for w in report.load_warnings:
-            lines.append(f"    {w}")
+def _human_load_warnings(report: DriftReport) -> List[str]:
+    if not report.load_warnings:
+        return []
+    lines = ["", "  FAIL  Device file load errors (profile changes may be unreachable):"]
+    lines.extend(f"    {w}" for w in report.load_warnings)
+    return lines
 
-    # --- Missing from sim (grouped by device) ---
+
+def _human_missing(report: DriftReport) -> List[str]:
+    """PVs that the profile needs and the sim IOC does not serve, grouped by device."""
     missing_items = [f for f in report.fails if f["check"] == "missing_from_sim"]
-    if missing_items:
-        by_dev: Dict[str, List[str]] = defaultdict(list)
-        for item in missing_items:
-            by_dev[item["device"]].append(item["pv"])
-        lines.append("")
-        lines.append(f"  FAIL  {len(missing_items)} PV(s) needed by the profile but NOT served by the sim IOC.")
-        lines.append("        These would cause connection timeouts in a sim session.")
-        lines.append("        Add a caproto PVGroup in sim/pvgroups/ for each affected device.")
-        lines.append("")
-        for dev_name, pvlist in sorted(by_dev.items()):
-            lines.append(f"    Device: {dev_name}  ({len(pvlist)} PVs)")
-            for pv in sorted(pvlist)[:10]:
-                lines.append(f"      MISSING  {pv}")
-            if len(pvlist) > 10:
-                lines.append(f"      ... and {len(pvlist) - 10} more (run --json for full list)")
-    else:
-        lines.append("")
-        lines.append("  PASS  All profile PVs are served by the sim IOC.")
+    if not missing_items:
+        return ["", "  PASS  All profile PVs are served by the sim IOC."]
+    by_dev: Dict[str, List[str]] = defaultdict(list)
+    for item in missing_items:
+        by_dev[item["device"]].append(item["pv"])
+    lines = [
+        "",
+        f"  FAIL  {len(missing_items)} PV(s) needed by the profile but NOT served by the sim IOC.",
+        "        These would cause connection timeouts in a sim session.",
+        "        Add a caproto PVGroup in sim/pvgroups/ for each affected device.",
+        "",
+    ]
+    for dev_name, pvlist in sorted(by_dev.items()):
+        lines.append(f"    Device: {dev_name}  ({len(pvlist)} PVs)")
+        lines.extend(f"      MISSING  {pv}" for pv in sorted(pvlist)[:10])
+        if len(pvlist) > 10:
+            lines.append(f"      ... and {len(pvlist) - 10} more (run --json for full list)")
+    return lines
 
-    # --- Extra in sim ---
+
+def _human_extra(report: DriftReport, use_allowlist: bool) -> List[str]:
     extra_items = [w for w in report.warns if w["check"] == "extra_in_sim"]
-    if extra_items:
-        lines.append("")
-        n_al = report.counts["extra_in_sim"] - report.counts["extra_in_sim_non_allowlisted"]
-        lines.append(
-            f"  WARN  {len(extra_items)} sim PV(s) not requested by any profile device "
-            f"({'allowlisted' if not use_allowlist else f'{n_al} allowlisted, {len(extra_items)} remaining'})."
-        )
-        lines.append("        These may be dead PVs that can be removed, or intentional extras.")
-        for item in extra_items[:5]:
-            lines.append(f"    EXTRA  {item['pv']}")
-        if len(extra_items) > 5:
-            lines.append(f"    ... and {len(extra_items) - 5} more (run --json for full list)")
+    if not extra_items:
+        return []
+    n_al = report.counts["extra_in_sim"] - report.counts["extra_in_sim_non_allowlisted"]
+    lines = [
+        "",
+        f"  WARN  {len(extra_items)} sim PV(s) not requested by any profile device "
+        f"({'allowlisted' if not use_allowlist else f'{n_al} allowlisted, {len(extra_items)} remaining'}).",
+        "        These may be dead PVs that can be removed, or intentional extras.",
+    ]
+    lines.extend(f"    EXTRA  {item['pv']}" for item in extra_items[:5])
+    if len(extra_items) > 5:
+        lines.append(f"    ... and {len(extra_items) - 5} more (run --json for full list)")
+    return lines
 
-    # --- Inventory drift ---
+
+def _human_inventory(report: DriftReport, write_mode: bool) -> List[str]:
     inv_missing = [w for w in report.warns if w["check"] == "inventory_missing"]
-    inv_extra   = [w for w in report.warns if w["check"] == "inventory_extra"]
-    if inv_missing or inv_extra:
+    inv_extra = [w for w in report.warns if w["check"] == "inventory_extra"]
+    if not (inv_missing or inv_extra):
+        return []
+    lines = [
+        "",
+        f"  WARN  sim/pv_inventory.py diverges from the live device walk: "
+        f"{len(inv_missing)} missing, {len(inv_extra)} extra.",
+    ]
+    if not write_mode:
         lines.append("")
         lines.append(
-            f"  WARN  sim/pv_inventory.py diverges from the live device walk: "
-            f"{len(inv_missing)} missing, {len(inv_extra)} extra."
+            textwrap.indent(textwrap.dedent("""\
+                Recommendation: regenerate the inventory from the live profile devices.
+
+                    pixi run sim-check-drift -- --write
+
+                Then review the diff:
+
+                    git diff sim/pv_inventory.py
+
+                Commit it together with your device changes so the inventory
+                stays in step with the profile.
+            """), "    ")
         )
-        if not write_mode:
-            lines.append("")
-            lines.append(
-                textwrap.indent(textwrap.dedent("""\
-                    Recommendation: regenerate the inventory from the live profile devices.
+    return lines
 
-                        pixi run sim-check-drift -- --write
 
-                    Then review the diff:
-
-                        git diff sim/pv_inventory.py
-
-                    Commit it together with your device changes so the inventory
-                    stays in step with the profile.
-                """), "    ")
-        )
-
-    # --- Summary ---
+def _human_summary(report: DriftReport, strict: bool) -> List[str]:
     c = report.counts
-    lines.append("")
-    lines.append("-" * W)
-    lines.append(
-        f"Profile PVs: {c['profile_pvs']}   "
-        f"Sim PVs: {c['sim_pvs']}   "
-        f"Inventory PVs: {c['inventory_pvs']}"
-    )
-    lines.append(
-        f"Missing from sim: {c['missing_from_sim']}   "
-        f"Extra in sim: {c['extra_in_sim']}   "
-        f"Inventory drift: {c['inventory_missing']}+{c['inventory_extra']}"
-    )
-
     fail_count = len([f for f in report.fails if f["check"] != "load_failed"])
     fail_count += len(report.load_warnings)
-    warn_count  = len(report.warns)
+    warn_count = len(report.warns)
     effective_fails = fail_count + (warn_count if strict else 0)
-
-    lines.append("")
+    lines = [
+        "",
+        "-" * _REPORT_WIDTH,
+        f"Profile PVs: {c['profile_pvs']}   "
+        f"Sim PVs: {c['sim_pvs']}   "
+        f"Inventory PVs: {c['inventory_pvs']}",
+        f"Missing from sim: {c['missing_from_sim']}   "
+        f"Extra in sim: {c['extra_in_sim']}   "
+        f"Inventory drift: {c['inventory_missing']}+{c['inventory_extra']}",
+        "",
+    ]
     if effective_fails == 0:
         lines.append("  Result: OK" + (" (strict)" if strict else ""))
     else:
         lines.append(
             f"  Result: FAIL  ({fail_count} fail(s), {warn_count} warn(s)"
-            + (f", strict mode" if strict else "")
+            + (", strict mode" if strict else "")
             + ")"
         )
-    lines.append("=" * W)
+    return lines
+
+
+def _format_human(
+    report: DriftReport,
+    strict: bool = False,
+    write_mode: bool = False,
+    use_allowlist: bool = True,
+) -> str:
+    lines = ["=" * _REPORT_WIDTH, "IOS Sim Drift Check", "=" * _REPORT_WIDTH]
+    lines += _human_load_warnings(report)
+    lines += _human_missing(report)
+    lines += _human_extra(report, use_allowlist)
+    lines += _human_inventory(report, write_mode)
+    lines += _human_summary(report, strict)
+    lines.append("=" * _REPORT_WIDTH)
     return "\n".join(lines)
 
 
@@ -706,14 +712,14 @@ def main() -> int:
     os.environ.setdefault("EPICS_CA_ADDR_LIST",     "127.0.0.1")
     os.environ.setdefault("EPICS_CA_AUTO_ADDR_LIST", "NO")
 
-    report, by_device, pvs_a, pvs_b = run_drift_check(use_allowlist=use_allowlist)
+    report, by_device, *_ = run_drift_check(use_allowlist=use_allowlist)
 
     # Output
     if args.json:
         print(_format_json(report, strict=args.strict, use_allowlist=use_allowlist))
     else:
         print(_format_human(
-            report, by_device, pvs_a, pvs_b,
+            report,
             strict=args.strict,
             write_mode=args.write,
             use_allowlist=use_allowlist,
