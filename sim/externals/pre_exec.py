@@ -3,8 +3,9 @@ sim/externals/pre_exec.py
 --------------------------
 IPython pre-exec file for the IOS sim stack.
 
-This file is injected via the IPython ``exec_files`` mechanism *before* the
-numbered startup files (00-startup.py …) are executed.  It:
+This file is loaded as an IPython extension (``--ext sim.externals.pre_exec``), which
+IPython does *before* it runs the startup files (00-startup.py …); ``-c`` code and
+``exec_files`` run after them, which would be too late.  It:
 
   1. Sets EPICS environment variables so ophyd connects to the local caproto
      IOC instead of the real beamline IOC.
@@ -16,17 +17,14 @@ numbered startup files (00-startup.py …) are executed.  It:
 
 Usage
 ~~~~~
-This file is referenced by the ``sim-start`` pixi task, which launches
-IPython with::
+The ``sim-start`` pixi task launches IPython from the root of the repository with::
 
-    ipython --profile-dir=. -c "exec(open('sim/externals/pre_exec.py').read())"
-    # or via InteractiveShellApp.exec_files in a sim ipython_config.py
-
-It can also be used as a drop-in for the CI test harness.
+    ipython --profile-dir=. --ext sim.externals.pre_exec -i
 
 Environment variables consumed
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-  IOS_SIM_CA_PORT     CA server port (default: 5064)
+  IOS_SIM_CA_PORT     CA server port of the sim IOC (default: 5064); the CA repeater
+                      port is the next one, as in sim/run_iocs.py
   IOS_SIM_KAFKA       Set to "1" to enable Kafka publishing (default: off)
   IOS_SIM_LOG_LEVEL   Log level for ios.sim logger (default: WARNING)
 """
@@ -62,6 +60,8 @@ _ca_port = os.environ.get("IOS_SIM_CA_PORT", "5064")
 
 os.environ["EPICS_CA_ADDR_LIST"]         = "127.0.0.1"
 os.environ["EPICS_CA_AUTO_ADDR_LIST"]    = "NO"
+os.environ["EPICS_CA_SERVER_PORT"]       = _ca_port
+os.environ["EPICS_CA_REPEATER_PORT"]     = str(int(_ca_port) + 1)
 os.environ["EPICS_CAS_AUTO_BEACON_ADDR_LIST"] = "no"
 os.environ["EPICS_CAS_BEACON_ADDR_LIST"] = "127.0.0.1"
 

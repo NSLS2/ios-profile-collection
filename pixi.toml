@@ -84,7 +84,9 @@ sim-pv-types = "python -c 'import sys; sys.path.insert(0,\".\"); from sim.pv_inv
 # Full sim stack: start IOC (background), then launch the profile with stubs applied.
 # The caproto IOC is started in the background; a brief sleep lets it bind before
 # the profile loads.  Stop with Ctrl-C; the IOC process is cleaned up on exit.
-sim-start = { cmd = "bash -c 'EPICS_CAS_AUTO_BEACON_ADDR_LIST=no EPICS_CAS_BEACON_ADDR_LIST=127.0.0.1 python sim/run_iocs.py &; IOC_PID=$!; sleep 3; trap \"kill $IOC_PID 2>/dev/null\" EXIT; MPLBACKEND=agg EPICS_CA_ADDR_LIST=127.0.0.1 EPICS_CA_AUTO_ADDR_LIST=NO ipython --profile-dir=. -c \"exec(open(\\\"sim/externals/pre_exec.py\\\").read())\" -i'" }
+# sim.externals.pre_exec is loaded as an IPython extension, which IPython does before it runs the
+# startup files (-c and exec_files run after them, too late to stub the services 00-startup.py contacts).
+sim-start = { cmd = "bash -c 'EPICS_CAS_AUTO_BEACON_ADDR_LIST=no EPICS_CAS_BEACON_ADDR_LIST=127.0.0.1 python sim/run_iocs.py & IOC_PID=$!; sleep 3; trap \"kill $IOC_PID 2>/dev/null\" EXIT; MPLBACKEND=agg EPICS_CA_ADDR_LIST=127.0.0.1 EPICS_CA_AUTO_ADDR_LIST=NO ipython --profile-dir=. --ext sim.externals.pre_exec -i'" }
 
 # Run the acceptance test suite against the sim IOC (non-interactive)
 sim-test = { cmd = "bash -c 'export IOS_SIM_DATA_DIR=/tmp/ios-sim-data; python sim/run_iocs.py & IOC_PID=$!; sleep 12; trap \"kill $IOC_PID 2>/dev/null\" EXIT; EPICS_CA_ADDR_LIST=127.0.0.1 EPICS_CA_AUTO_ADDR_LIST=NO python sim/run_tests.py'" }

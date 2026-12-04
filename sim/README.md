@@ -76,7 +76,7 @@ pixi run sim-down
 | `sim-iocs` | Start the caproto IOC (foreground) |
 | `sim-list-pvs` | Print all 3248 served PV names |
 | `sim-pv-types` | Print the PV inventory from ophyd device definitions |
-| `sim-start` | Start IOC + launch IPython with stubs (convenience wrapper) |
+| `sim-start` | Start IOC + launch IPython with the stubs applied before the startup files (convenience wrapper) |
 | `sim-test` | Start IOC + run acceptance tests |
 
 ---
@@ -101,7 +101,7 @@ sim/
     ├── catalog/
     │   └── config.yml       # local databroker catalog reference
     ├── stubs.py             # amostra/pyOlog/redis/kafka monkey-patches
-    └── pre_exec.py          # IPython pre-exec: sets EPICS env + applies stubs
+    └── pre_exec.py          # IPython extension (--ext), loaded before the startup files: sets EPICS env + applies stubs
 ```
 
 ---
