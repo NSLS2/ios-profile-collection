@@ -245,7 +245,9 @@ Everything is on `127.0.0.1` on non-default ports (Channel Access 5864). The pie
   serves, answers.
 - `sim/qs/make_startup_dir.py`: a startup directory of links to the profile's numbered files (except
   `47-IOS_gui.py`), the guard first and `zz-sim-paths.py` last (it points the Xspress3 files at
-  `IOS_SIM_DATA_DIR`), and `user_group_permissions.yaml`: the group may run `xas_edge_ascan`, `xas_pd_ascan`,
+  `IOS_SIM_DATA_DIR`), `zz-sim-speedup.py` (with `IOS_SIM_FLY_SPEEDUP` above 1 the plans' waits, `bps.sleep`, are that much
+  shorter, as the mono's fly is: `xas_edge_ascan` waits about a minute for the beamline to settle, which would otherwise
+  stay), and `user_group_permissions.yaml`: the group may run `xas_edge_ascan`, `xas_pd_ascan`,
   `XAS_scan`, `PD_scan`, `find_sample`, `count` and `mv`.
 - `sim/qs/smoke.py`: queues `xas_edge_ascan` and `xas_pd_ascan` items with `meta.xas`, checks that both
   complete, that the start documents carry `meta.xas`, that a plan outside the list is refused, and that each
