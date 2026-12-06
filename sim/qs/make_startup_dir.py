@@ -43,6 +43,8 @@ def make_startup_dir(target: pathlib.Path, repo: pathlib.Path = REPO) -> list[st
     wanted["zz-sim-paths.py"] = repo / "sim" / "qs" / "zz-sim-paths.py"
     # after it: a second way for an Xspress3 trigger to finish (sim/qs/xs3_trigger.py)
     wanted["zz-xs3-trigger.py"] = repo / "sim" / "qs" / "zz-xs3-trigger.py"
+    # the waits of the plans are as much shorter as the simulated mono's fly, when IOS_SIM_FLY_SPEEDUP says so (otherwise it does nothing)
+    wanted["zz-sim-speedup.py"] = repo / "sim" / "qs" / "zz-sim-speedup.py"
     # the documents into a Tiled on this machine, when IOS_SIM_TILED_URI says so (otherwise it does nothing)
     wanted["zz-tiled-writer.py"] = repo / "sim" / "qs" / "zz-tiled-writer.py"
     for existing in target.iterdir():

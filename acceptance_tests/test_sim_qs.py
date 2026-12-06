@@ -68,7 +68,7 @@ def test_the_guard_refuses_when_the_simulated_ioc_does_not_answer():
 def test_the_startup_directory_has_the_guard_first_and_the_sim_files_last():
     with tempfile.TemporaryDirectory() as tmp:
         names = make_startup_dir.make_startup_dir(pathlib.Path(tmp))
-        assert names[0] == "00-00-sim-guard.py" and names[-3:] == ["zz-sim-paths.py", "zz-tiled-writer.py", "zz-xs3-trigger.py"]
+        assert names[0] == "00-00-sim-guard.py" and names[-4:] == ["zz-sim-paths.py", "zz-sim-speedup.py", "zz-tiled-writer.py", "zz-xs3-trigger.py"]
         assert "47-IOS_gui.py" not in names and "00-startup.py" in names and "99-xas-edge-plans.py" in names
         assert (pathlib.Path(tmp) / "00-startup.py").is_symlink()
         assert (pathlib.Path(tmp) / "user_group_permissions.yaml").is_file()
@@ -287,6 +287,34 @@ def test_the_readback_edge_of_nslsiis_trigger_is_switched_off_when_put_completio
     original = kept._acquire_changed
     install_put_completion(kept, keep_edge=True)
     assert kept._acquire_changed is original
+
+
+def test_the_waits_of_the_plans_are_as_much_shorter_as_the_speedup_says_and_unchanged_without_it():
+    import runpy
+
+    import bluesky.plan_stubs as bps
+
+    original = bps.sleep
+    saved = os.environ.get("IOS_SIM_FLY_SPEEDUP")
+
+    def wait_of(seconds):
+        return next(bps.sleep(seconds)).args[0]
+
+    try:
+        os.environ["IOS_SIM_FLY_SPEEDUP"] = "1"
+        runpy.run_path(str(ROOT / "sim" / "qs" / "zz-sim-speedup.py"))
+        assert bps.sleep is original and wait_of(30) == 30
+        os.environ["IOS_SIM_FLY_SPEEDUP"] = "10"
+        runpy.run_path(str(ROOT / "sim" / "qs" / "zz-sim-speedup.py"))
+        assert wait_of(30) == 3
+        runpy.run_path(str(ROOT / "sim" / "qs" / "zz-sim-speedup.py"))  # loading it twice does not shorten the waits twice
+        assert wait_of(30) == 3
+    finally:
+        bps.sleep = original
+        if saved is None:
+            os.environ.pop("IOS_SIM_FLY_SPEEDUP", None)
+        else:
+            os.environ["IOS_SIM_FLY_SPEEDUP"] = saved
 
 
 if __name__ == "__main__":
