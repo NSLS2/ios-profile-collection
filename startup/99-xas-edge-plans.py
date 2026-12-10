@@ -15,9 +15,10 @@ from collections import ChainMap
 
 
 def _close_valves():
-    '''Close the diag3 and mir3 valves.'''
-    yield from bps.abs_set(valve_diag3_close, 1, wait=True)
-    yield from bps.abs_set(valve_mir3_close, 1, wait=True)
+    '''Close the diag3 and mir3 valves. The mir3 valve is closed also when closing the diag3 valve fails (or its wait does).'''
+    yield from bpp.finalize_wrapper(
+        bps.abs_set(valve_diag3_close, 1, wait=True),
+        lambda: bps.abs_set(valve_mir3_close, 1, wait=True))
 
 
 def _set_if_given(signal, value):

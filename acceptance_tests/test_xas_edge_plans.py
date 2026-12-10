@@ -111,10 +111,13 @@ def ns():
 def run(plan, throw_at=None):
     """Drive a plan like the RunEngine does and return (messages, return value, exception).
 
-    ``throw_at`` is a command name: the first message with it gets a RuntimeError instead of a result.
+    ``throw_at`` is a command name: the first message with it gets a RuntimeError instead of a result. A list
+    of ``(command, object name)`` pairs does the same for each pair in turn (the next one only after the
+    one before it was thrown), for a failure during the clean-up of another.
     """
     messages = []
     groups = {}
+    pending = [(throw_at, None)] if isinstance(throw_at, str) else list(throw_at or [])
 
     def norm(value):
         if isinstance(value, str) and len(value) == 36 and value.count("-") == 4:
@@ -136,8 +139,8 @@ def run(plan, throw_at=None):
                     {k: norm(v) for k, v in msg.kwargs.items()},
                 )
             )
-            if throw_at == msg.command:
-                throw_at = None
+            if pending and pending[0][0] == msg.command and pending[0][1] in (None, getattr(msg.obj, "name", msg.obj)):
+                pending.pop(0)
                 msg = plan.throw(RuntimeError("stopped"))
             else:
                 msg = plan.send(None)
@@ -212,6 +215,28 @@ def test_valves_are_closed_when_the_plan_is_aborted_or_fails(ns):
     after = [m for m in messages[last_ramp + 1:] if m[0] == "set"]
     # nothing but the valves is set between the failure and the end
     assert [(m[1], m[2]) for m in after] == [("valve_diag3_close", (1,)), ("valve_mir3_close", (1,))]
+
+
+def test_the_mir3_valve_is_closed_even_when_the_diag3_valve_cannot_be_(ns):
+    """A failure of the diag3 close command (or of its wait) must not leave mir3 open."""
+    for make in (
+        lambda ns: ns["xas_edge_ascan"](
+            start=1, stop=2, velocity=0.1, deadband=1, e_align=1, epu_table=4, epu_offset=0,
+            m1b1_sp=1, au_mesh_pos=0, sample_pos=1,
+        ),
+        lambda ns: ns["xas_pd_ascan"](
+            start=1, stop=2, velocity=0.1, deadband=1, e_align=1, epu_table=4, epu_offset=0,
+            m1b1_sp=1, au_mesh_pos=0, pd_diag3_pos=1, sample_out_x=0,
+        ),
+    ):
+        messages, value, error = run(
+            make(ns), throw_at=[("E_ramp", None), ("set", "valve_diag3_close")]
+        )
+        assert isinstance(error, RuntimeError) and value is None
+        last_ramp = max(i for i, m in enumerate(messages) if m[0] == "E_ramp")
+        after = [(m[1], m[2]) for m in messages[last_ramp + 1:] if m[0] == "set"]
+        # diag3 was tried and failed; mir3 was still closed
+        assert after == [("valve_diag3_close", (1,)), ("valve_mir3_close", (1,))]
 
 
 def test_the_core_plan_closes_the_valves_after_it_completes_unless_told_not_to(ns):
