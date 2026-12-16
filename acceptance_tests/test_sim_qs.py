@@ -322,6 +322,43 @@ def test_the_smoke_test_checks_the_files_of_the_runs_and_not_the_links_that_are_
             assert verdict(data, _documents(data, outside, ["x_000000.h5"]))
 
 
+def test_the_profiles_zmq_publisher_publishes_nothing_unless_a_proxy_for_the_simulation_is_named():
+    import bluesky.callbacks.zmq as zmq_callbacks
+
+    from sim.externals import stubs
+
+    real = zmq_callbacks.Publisher
+    saved_env = os.environ.pop("IOS_SIM_ZMQ_PROXY", None)
+    try:
+        stubs._stub_zmq_publisher()
+        publisher = zmq_callbacks.Publisher("localhost:5577")  # as startup/00-startup.py asks for it
+        assert not isinstance(publisher, real)  # nothing that can connect to the beamline's proxy
+        assert publisher("start", {"uid": "x"}) is None
+        assert not [name for name in dir(publisher) if "socket" in name.lower()]
+        stubs._stub_zmq_publisher()  # applied twice (the guard and the test runner both do): still the stub
+        assert not isinstance(zmq_callbacks.Publisher("localhost:5577"), real)
+        # a proxy named for the simulation is used, wherever the profile points; the beamline's port is refused
+        zmq_callbacks.Publisher = real
+        os.environ["IOS_SIM_ZMQ_PROXY"] = "127.0.0.1:59977"
+        stubs._stub_zmq_publisher()
+        named = zmq_callbacks.Publisher("localhost:5577")
+        try:
+            assert isinstance(named, real)
+            assert "59977" in repr(getattr(named, "_address", getattr(named, "address", "59977")))
+        finally:
+            getattr(named, "close", lambda: None)()
+        for bad in ("localhost:5577", "xf23id-ca.nsls2.bnl.local:59977", "127.0.0.1:abc"):
+            os.environ["IOS_SIM_ZMQ_PROXY"] = bad
+            raises(ValueError, stubs._stub_zmq_publisher)
+    finally:
+        zmq_callbacks.Publisher = real
+        if hasattr(zmq_callbacks, "_ios_sim_real_publisher"):
+            del zmq_callbacks._ios_sim_real_publisher
+        os.environ.pop("IOS_SIM_ZMQ_PROXY", None)
+        if saved_env is not None:
+            os.environ["IOS_SIM_ZMQ_PROXY"] = saved_env
+
+
 class _FakeCounter:
     """The image counter of a detector: a readback that can be read and subscribed to."""
 

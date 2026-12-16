@@ -260,19 +260,47 @@ def _stub_databroker() -> None:
 # ---------------------------------------------------------------------------
 
 def _stub_zmq_publisher() -> None:
-    """Make the zmq Publisher non-fatal if the proxy is not running.
+    """Keep the documents of a simulated run away from a real bluesky-0MQ-proxy.
 
     00-startup.py does:
+        from bluesky.callbacks.zmq import Publisher
         pub = Publisher('localhost:5577')
         RE.subscribe(pub)
 
-    If the zmq proxy container is not up, the Publisher constructor will
-    succeed (zmq is async) but messages will be silently dropped.  No stub
-    needed — this is already non-fatal.  Log a reminder only.
+    5577 is the port of the beamline's proxy, and a proxy on this machine (a beamline workstation, or a host
+    that runs one) would pass every document of a simulated run to its real consumers: loopback does not
+    isolate that. So the Publisher is replaced, before the profile imports it, by one that publishes nothing,
+    unless IOS_SIM_ZMQ_PROXY names a proxy made for the simulation (host:port on this machine, not 5577).
     """
-    _log.info(
-        "SIM: zmq Publisher targets localhost:5577; without a bluesky-0MQ-proxy there, its messages are dropped."
-    )
+    import bluesky.callbacks.zmq as _zmq
+
+    real = getattr(_zmq, "_ios_sim_real_publisher", _zmq.Publisher)  # not the stub, when applied twice
+    endpoint = os.environ.get("IOS_SIM_ZMQ_PROXY", "").strip()
+    if endpoint:
+        host, _, port = endpoint.rpartition(":")
+        if host not in ("127.0.0.1", "localhost") or not port.isdigit() or int(port) == 5577:
+            raise ValueError(
+                f"IOS_SIM_ZMQ_PROXY={endpoint!r} must be a proxy on this machine made for the simulation "
+                "(127.0.0.1:PORT or localhost:PORT, and not 5577, the port of the beamline's proxy)"
+            )
+
+        class _SimPublisher(real):
+            def __init__(self, address, *args, **kwargs):
+                super().__init__(endpoint, *args, **kwargs)  # whatever the profile asks for
+
+        _log.info("SIM: zmq Publisher connects to %s (IOS_SIM_ZMQ_PROXY), not to the address of the profile", endpoint)
+    else:
+        class _SimPublisher:
+            """Takes the documents of the run engine and publishes none."""
+
+            def __init__(self, address, *args, **kwargs):
+                _log.info("SIM: zmq Publisher(%r) publishes nothing (set IOS_SIM_ZMQ_PROXY to use a proxy)", address)
+
+            def __call__(self, name, doc):
+                return None
+
+    _zmq._ios_sim_real_publisher = real
+    _zmq.Publisher = _SimPublisher
 
 
 # ---------------------------------------------------------------------------

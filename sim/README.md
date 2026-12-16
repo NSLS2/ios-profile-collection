@@ -127,6 +127,7 @@ Optional:
 | `IOS_SIM_CA_PORT` | `5064` | CA server port |
 | `IOS_SIM_KAFKA` | `""` | Set to `1` to enable Kafka publishing |
 | `IOS_SIM_LOG_LEVEL` | `WARNING` | Log level for `ios.sim` logger |
+| `IOS_SIM_ZMQ_PROXY` | _(none)_ | `127.0.0.1:PORT` of a bluesky-0MQ-proxy made for the simulation (not 5577, the beamline's): the profile's `Publisher` publishes there. Unset, it publishes nothing |
 
 ---
 
