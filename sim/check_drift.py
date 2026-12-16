@@ -252,6 +252,12 @@ def _walk_pvs(obj, seen: set | None = None) -> Set[str]:
 
     if hasattr(obj, "pvname"):
         pvs.add(obj.pvname)
+        # A signal with a separate write PV (EpicsSignal(read, write)) is written through it, and
+        # that is the PV that a plan needs: the trigger of a detector writes det1:Acquire, not
+        # det1:Acquire_RBV.
+        setpoint = getattr(obj, "setpoint_pvname", None)
+        if isinstance(setpoint, str) and setpoint:
+            pvs.add(setpoint)
     elif hasattr(obj, "component_names"):
         for attr in obj.component_names:
             try:
