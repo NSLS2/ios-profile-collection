@@ -334,6 +334,32 @@ def test_the_stop_commands_end_a_fly_and_do_nothing_when_there_is_none():
         assert not beam.is_scanning() and ioc._flying is False
 
 
+def test_a_stop_that_arrives_while_a_fly_starts_is_not_forgotten():
+    ioc = _flying_mono()
+
+    async def run():
+        await ioc.fly_start_sp.write(400.0)
+        await ioc.fly_stop_sp.write(800.0)
+        await ioc.fly_velo.write(1.0)  # 400 s if it were not stopped
+        publish = ioc.scan_sts.write
+
+        async def publish_and_stop(value, *args, **kwargs):
+            ioc._stop_fly()  # the stop command lands while the start is being published, before _fly() runs
+            return await publish(value, *args, **kwargs)
+
+        ioc.scan_sts.write = publish_and_stop
+        await ioc.fly_start_cmd.pvspec.put(ioc, ioc.fly_start_cmd, 1)
+        for _ in range(40):  # 2 s: a stop that was forgotten would leave it flying for the 400 s
+            if not ioc._flying:
+                break
+            await asyncio.sleep(0.05)
+        return ioc._flying
+
+    flying = asyncio.run(run())
+    assert flying is False
+    assert ioc.enrgy_i.value < 410.0  # it did not go on towards 800 eV
+
+
 def test_the_xspress3_is_ready_for_the_next_trigger_when_it_reports_done():
     from sim.pvgroups import xspress3
 

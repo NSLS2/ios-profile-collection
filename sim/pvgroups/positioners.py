@@ -258,6 +258,8 @@ class FeedbackLoopIOC(PVGroup):
 
 class PGMEnergyIOC(PVGroup):
     """PGMEnergy PVPositionerPC + MonoFly.  Must be instantiated with prefix=''."""
+    _flying = False
+    _stop_requested = False  # set by a stop while flying; cleared when a fly starts (fly_start_cmd), not by _fly()
     enrgy_i       = pvproperty(name="XF:23ID2-OP{{Mono}}Enrgy-I",              value=400.0, read_only=True)
     enrgy_sp      = pvproperty(name="XF:23ID2-OP{{Mono}}Enrgy-SP",             value=400.0)
     stop_cmd      = pvproperty(name="XF:23ID2-OP{{Mono}}Cmd:Stop-Cmd",          value=0)
@@ -320,6 +322,9 @@ class PGMEnergyIOC(PVGroup):
         energy setpoint or the stop command ends it at once, where it is.
         """
         if int(value) == 1 and not getattr(self, "_flying", False):
+            # before anything is published or awaited: a stop that arrives from here on (while Scanning is
+            # being written, or before _fly() has started) is kept, and _fly() ends at its first step
+            self._stop_requested = False
             self._flying = True
             await self.scan_sts.write(1)
             asyncio.get_event_loop().create_task(self._fly())
@@ -341,7 +346,6 @@ class PGMEnergyIOC(PVGroup):
         )
         beam.set_energy(start)
         beam.set_scanning(True)  # the edge applies, the idle events do not
-        self._stop_requested = False
         try:
             for step in range(1, steps + 1):
                 await asyncio.sleep(seconds / steps)
