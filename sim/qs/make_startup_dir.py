@@ -33,7 +33,14 @@ NUMBERED = re.compile(r"^\d\d-.*\.py$")
 
 
 def make_startup_dir(target: pathlib.Path, repo: pathlib.Path = REPO) -> list[str]:
-    """Create or refresh ``target``. Returns the names of the startup files in load order."""
+    """Create or refresh ``target``. Returns the names of the startup files in load order.
+
+    ``target`` is a directory of links that this function owns: it never deletes or replaces a file that is
+    not a link, and it refuses the directories that the links point into.
+    """
+    sources = {(repo / "startup").resolve(), (repo / "sim" / "qs").resolve()}
+    if target.resolve() in sources:
+        raise ValueError(f"{target} holds the source files that the links point to, not a startup directory")
     target.mkdir(parents=True, exist_ok=True)
     wanted: dict[str, pathlib.Path] = {"00-00-sim-guard.py": repo / "sim" / "qs" / "00-00-sim-guard.py"}
     for path in sorted((repo / "startup").iterdir()):
@@ -47,12 +54,16 @@ def make_startup_dir(target: pathlib.Path, repo: pathlib.Path = REPO) -> list[st
     wanted["zz-sim-speedup.py"] = repo / "sim" / "qs" / "zz-sim-speedup.py"
     # the documents into a Tiled on this machine, when IOS_SIM_TILED_URI says so (otherwise it does nothing)
     wanted["zz-tiled-writer.py"] = repo / "sim" / "qs" / "zz-tiled-writer.py"
+    # before anything is changed: a file of a wanted name that is not a link is somebody's, not ours
+    for name in wanted:
+        if (target / name).exists() and not (target / name).is_symlink():
+            raise ValueError(f"{target / name} is not a link: not replacing it")
     for existing in target.iterdir():
-        if existing.suffix == ".py" and existing.name not in wanted:
+        if existing.suffix == ".py" and existing.is_symlink() and existing.name not in wanted:
             existing.unlink()
     for name, source in wanted.items():
         link = target / name
-        if link.is_symlink() or link.exists():
+        if link.is_symlink():
             link.unlink()
         link.symlink_to(source)
     shutil.copyfile(repo / "sim" / "qs" / "user_group_permissions.yaml", target / "user_group_permissions.yaml")

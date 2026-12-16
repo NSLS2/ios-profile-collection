@@ -192,6 +192,47 @@ def test_only_the_guard_and_the_offline_walk_set_the_address_lists_of_a_client()
             raise AssertionError(f"{path.relative_to(ROOT)} lets a variable of the shell decide where its clients connect")
 
 
+def _fake_repository(tmp):
+    root = pathlib.Path(tmp)
+    (root / "startup").mkdir()
+    (root / "sim" / "qs").mkdir(parents=True)
+    for name in ("10-optics.py", "11-valves.py", "helper.py"):
+        (root / "startup" / name).write_text(f"# {name}\n")
+    for name in ("00-00-sim-guard.py", "zz-sim-paths.py", "zz-xs3-trigger.py", "zz-sim-speedup.py", "zz-tiled-writer.py"):
+        (root / "sim" / "qs" / name).write_text(f"# {name}\n")
+    (root / "sim" / "qs" / "user_group_permissions.yaml").write_text("user_groups: {}\n")
+    return root
+
+
+def _snapshot(root):
+    return {str(p.relative_to(root)): (p.is_symlink(), p.read_text() if p.is_file() and not p.is_symlink() else "")
+            for p in sorted(root.rglob("*"))}
+
+
+def test_the_startup_directory_is_never_made_in_the_directories_of_the_sources():
+    with tempfile.TemporaryDirectory() as tmp:
+        root = _fake_repository(tmp)
+        before = _snapshot(root)
+        for source_directory in (root / "startup", root / "sim" / "qs"):
+            raises(ValueError, make_startup_dir.make_startup_dir, source_directory, root)
+        assert _snapshot(root) == before  # no source file deleted, replaced by a link to itself, or added
+
+
+def test_a_file_that_is_not_a_link_is_not_replaced_in_the_startup_directory():
+    with tempfile.TemporaryDirectory() as tmp:
+        root = _fake_repository(tmp)
+        target = root / "state" / "startup"
+        target.mkdir(parents=True)
+        (target / "10-optics.py").write_text("# somebody's own file\n")
+        (target / "mine.py").write_text("# and another\n")
+        before = _snapshot(target)
+        raises(ValueError, make_startup_dir.make_startup_dir, target, root)
+        assert _snapshot(target) == before
+        (target / "10-optics.py").unlink()
+        names = make_startup_dir.make_startup_dir(target, root)  # the rest is refreshed, and a stray link of ours goes
+        assert "10-optics.py" in names and (target / "mine.py").read_text() == "# and another\n"
+
+
 class _FakeCounter:
     """The image counter of a detector: a readback that can be read and subscribed to."""
 
