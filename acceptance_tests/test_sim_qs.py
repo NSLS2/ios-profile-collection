@@ -233,6 +233,39 @@ def test_a_file_that_is_not_a_link_is_not_replaced_in_the_startup_directory():
         assert "10-optics.py" in names and (target / "mine.py").read_text() == "# and another\n"
 
 
+def test_the_devices_that_are_not_simulated_are_forbidden_with_their_subdevices_and_the_rest_stay():
+    import copy
+
+    import yaml
+    from bluesky_queueserver.manager import profile_ops
+
+    tree = {
+        "sclr": {"is_readable": True},
+        "xs3": {"is_readable": True, "components": {"cam": {"is_readable": True}}},
+        "specs": {"is_readable": True, "components": {"cam": {"is_readable": True, "components": {"acquire": {}}}}},
+        "vortex": {"is_readable": True, "components": {"mca": {"is_readable": True}}},
+        "vortex_x": {"is_motor": True},  # the motor of the Vortex is simulated
+        "specs_not_a_subdevice": {"is_readable": True},  # only specs and what is below it
+    }
+
+    def allowed_names(devices, prefix=""):
+        names = []
+        for name, parameters in devices.items():
+            if not parameters.get("excluded"):
+                names.append(prefix + name)
+            names += allowed_names(parameters.get("components", {}), prefix + name + ".")
+        return names
+
+    groups = yaml.safe_load((ROOT / "sim" / "qs" / "user_group_permissions.yaml").read_text())["user_groups"]
+    primary = groups["primary"]
+    selected = profile_ops._filter_device_tree(  # the queueserver's own filter, as it applies the file
+        copy.deepcopy(tree), primary["allowed_devices"], primary["forbidden_devices"])
+    names = set(allowed_names(selected))
+    assert {"sclr", "xs3", "xs3.cam", "vortex_x", "specs_not_a_subdevice"} <= names, names
+    assert not names & {"specs", "specs.cam", "specs.cam.acquire", "vortex", "vortex.mca"}, names
+    assert groups["root"]["forbidden_devices"] == [None]  # the queueserver requires every device for root
+
+
 class _FakeCounter:
     """The image counter of a detector: a readback that can be read and subscribed to."""
 

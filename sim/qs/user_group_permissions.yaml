@@ -4,7 +4,8 @@
 # Plans are matched by exact name (a regular expression would start with a colon). "primary" is
 # the group of the HTTP server's single user API key and may run the plans the XAS experiment
 # model builds plus two diagnostics.
-# Devices are all the simulated ones: the plans take plain values, not devices.
+# Devices are the simulated ones, except the two that are not (see forbidden_devices of "primary"): the plans
+# take plain values, not devices.
 user_groups:
   root:  # all plans and devices (required by the Queueserver)
     allowed_plans:
@@ -28,5 +29,12 @@ user_groups:
       - null
     allowed_devices:
       - null
+    # The Vortex and the SPECS analyzer are not simulated (NOT_SIMULATED in sim/check_drift.py). A plan that
+    # stages one of them, such as count([specs]), would stall the queue; without the device in the list of the
+    # group the name stays a string and the plan fails at once when it starts. The item is still accepted
+    # when it is added: the queueserver does not look at device names then. ':?' is a pattern for the full
+    # name, which takes in the subdevices (specs.cam, vortex.mca ...); vortex_x, the motor of the Vortex, is
+    # simulated and stays.
     forbidden_devices:
-      - null
+      - ':?^specs(\..*)?$'
+      - ':?^vortex(\..*)?$'
