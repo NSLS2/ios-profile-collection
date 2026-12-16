@@ -17,16 +17,7 @@ Only the Channel Access addressing differs — the sim server binds to
 pixi install --environment sim
 ```
 
-### 2. Start external services (redis, kafka, zmq-proxy)
-
-```bash
-cd sim/externals
-pixi run sim-up
-```
-
-Wait for all three containers to pass their healthchecks (~15 s).
-
-### 3. Start the caproto sim IOC (separate terminal)
+### 2. Start the caproto sim IOC (separate terminal)
 
 ```bash
 pixi run sim-iocs
@@ -34,19 +25,7 @@ pixi run sim-iocs
 
 The IOC serves about **3600 PVs** on `127.0.0.1:5064` (`IOS_SIM_CA_PORT` changes the port).
 
-### 4. Launch the profile with sim stubs applied
-
-```bash
-pixi run sim-start
-```
-
-This opens an IPython session with:
-- EPICS devices connecting to the local caproto IOC
-- redis redirected to `localhost:6379` (TLS disabled — **sim only**)
-- amostra and pyOlog stubbed as no-ops
-- Xspress3 `roi_name` PVs pre-seeded
-
-### 5. Run the acceptance tests
+### 3. Run the acceptance tests
 
 ```bash
 pixi run sim-test
@@ -59,24 +38,15 @@ Runs `sim/run_tests.py`, which exercises:
 - `scan([sclr], appes_x, 0, 1, 3)` — motor scan smoke test
 - the Xspress3: stage, trigger, read, ROI totals that follow the ROI windows, and the file of the run
 
-### 6. Stop external services
-
-```bash
-pixi run sim-down
-```
-
 ---
 
 ## pixi tasks reference
 
 | Task | Description |
 |---|---|
-| `sim-up` | Start redis, kafka, zmq-proxy containers |
-| `sim-down` | Stop and remove containers |
 | `sim-iocs` | Start the caproto IOC (foreground) |
 | `sim-list-pvs` | Print all 3248 served PV names |
 | `sim-pv-types` | Print the PV inventory from ophyd device definitions |
-| `sim-start` | Start IOC + launch IPython with the stubs applied before the startup files (convenience wrapper) |
 | `sim-test` | Start IOC + run acceptance tests |
 
 ---
@@ -96,12 +66,10 @@ sim/
 │   ├── positioners.py       # EPU, mirrors, PGM, Vortex MCA
 │   └── detectors.py        # SPECS area detector, Xspress3
 └── externals/
-    ├── podman-compose.yml   # redis + bitnami/kafka + bluesky-0MQ-proxy
     ├── kafka.yml            # bluesky-kafka config → localhost:9092
     ├── catalog/
     │   └── config.yml       # local databroker catalog reference
-    ├── stubs.py             # amostra/pyOlog/redis/kafka monkey-patches
-    └── pre_exec.py          # IPython extension (--ext), loaded before the startup files: sets EPICS env + applies stubs
+    └── stubs.py             # amostra/pyOlog/redis/kafka monkey-patches (the mock Queueserver and sim-test apply them)
 ```
 
 ---

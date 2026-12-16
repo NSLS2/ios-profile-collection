@@ -4,7 +4,7 @@ sim/externals/stubs.py
 Monkey-patch stubs for external services that cannot be replaced by
 container images alone, or that make blocking network calls at import time.
 
-Called by pre_exec.py before the profile startup files are executed.
+Called by sim/qs/guard.py (the mock Queueserver) and sim/run_tests.py, before the profile or a device is used.
 
 Services stubbed here
 ~~~~~~~~~~~~~~~~~~~~~
@@ -191,8 +191,7 @@ def _patch_configure_base() -> None:
         if not os.environ.get("IOS_SIM_KAFKA"):
             kwargs["publish_documents_with_kafka"] = False
             _sim_log.info(
-                "SIM: Kafka publishing disabled (set IOS_SIM_KAFKA=1 to enable). "
-                "Start the kafka container via 'pixi run sim-up' first."
+                "SIM: Kafka publishing disabled (set IOS_SIM_KAFKA=1 to enable, with a Kafka on localhost:9092)."
             )
 
         if isinstance(broker_name, str):
@@ -271,8 +270,7 @@ def _stub_zmq_publisher() -> None:
     needed — this is already non-fatal.  Log a reminder only.
     """
     _log.info(
-        "SIM: zmq Publisher targets localhost:5577. "
-        "Start 'pixi run sim-up' to bring up the bluesky-0MQ-proxy container."
+        "SIM: zmq Publisher targets localhost:5577; without a bluesky-0MQ-proxy there, its messages are dropped."
     )
 
 
@@ -281,7 +279,7 @@ def _stub_zmq_publisher() -> None:
 # ---------------------------------------------------------------------------
 
 def apply_all() -> None:
-    """Apply every stub/patch.  Call this from pre_exec.py."""
+    """Apply every stub/patch.  Call this before a profile or a device is used."""
     _stub_amostra()
     _stub_olog()
     _patch_configure_base()

@@ -103,7 +103,7 @@ jobs:
 
     services:
       # Redis — replaces the production TLS redis in sim mode.
-      # pre_exec.py / stubs.py override configure_base to use this plaintext
+      # stubs.py overrides configure_base to use this plaintext
       # container (redis_ssl=False, host=localhost).
       redis:
         image: redis:7-alpine

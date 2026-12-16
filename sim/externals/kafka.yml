@@ -1,11 +1,11 @@
 # sim/externals/kafka.yml
 # ------------------------
 # Bluesky-kafka configuration for the sim stack.
-# Points at the local Kafka broker started by podman-compose.
+# Points at a Kafka broker on this machine (IOS_SIM_KAFKA=1; none is started for the sim).
 #
 # nslsii.configure_base() reads the Kafka config from the path set by the
 # BLUESKY_KAFKA_CONFIG_FILE environment variable (or a default system path).
-# pre_exec.py sets BLUESKY_KAFKA_CONFIG_FILE to point at this file.
+# stubs.py sets BLUESKY_KAFKA_CONFIG_FILE to point at this file.
 
 # Sim Kafka broker on localhost
 bootstrap_servers: "127.0.0.1:9092"
