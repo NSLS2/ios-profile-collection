@@ -27,6 +27,9 @@ Checks performed
 
   FAIL  Device files that fail to load (surfaced, not silently skipped).
 
+  NOTE  PVs that the profile needs from a device that is listed in NOT_SIMULATED
+        (reported with the reason, not a failure).
+
   WARN  PVs the sim IOC serves but no profile device requests.
         Mostly expected (motor-record extras, temperature monitors) but
         worth knowing about when trimming dead PVs.
@@ -124,7 +127,31 @@ EXTRA_ALLOWLIST_PREFIXES: Tuple[str, ...] = (
     "XF:23ID2-ES{SPECS}Stats5:",
     # Xspress3 HDF1 plugin extras (sim serves more than ophyd directly walks)
     "XF:23ID2-ES{Xsp:1}:HDF1:",
+    # Vortex: the part of its record surface that the sim serves and the profile's walk does not request.
+    # The device as a whole is in NOT_SIMULATED.
+    "XF:23ID2-ES{Vortex}",
+    # Xspress3 camera (det1:) and ROI "Use" PVs: the scans use them (a trigger writes det1:Acquire, a ROI
+    # is switched on with MCA1ROI:n:Use), but the offline walk does not reach them through the class that
+    # the profile builds for the detector.
+    "XF:23ID2-ES{Xsp:1}:det1:",
+    "XF:23ID2-ES{Xsp:1}:MCA1ROI:",
 )
+
+# Devices of the profile that the sim does not simulate (or only in part): the PVs that they need and the
+# sim does not serve are reported as known gaps, with the reason, and do not fail the check. Nothing that
+# the Queueserver of the sim runs (sim/qs/user_group_permissions.yaml) uses them: those plans read the
+# Xspress3 (xs3), the scaler and the photodiodes. A device that is listed here and has nothing missing
+# any more is reported as stale, so that this list does not outlive the gap.
+NOT_SIMULATED: Dict[str, str] = {
+    "vortex": (
+        "the Vortex MCA/DXP is a legacy detector that IOS has replaced with the Xspress3; "
+        "only the part of its record surface that the sim serves is simulated"
+    ),
+    "specs": (
+        "the SPECS analyzer is used only by the multi-spectra plans (startup/94-multi_spectra.py), "
+        "which the sim's Queueserver does not allow; only its cam1 core is simulated"
+    ),
+}
 
 
 # ---------------------------------------------------------------------------
@@ -449,6 +476,7 @@ class DriftReport:
     def __init__(self) -> None:
         self.fails:  List[dict] = []   # {"check": str, "pv": str, "device": str}
         self.warns:  List[dict] = []
+        self.known_gaps: List[dict] = []   # {"check": "not_simulated", "pv", "device", "reason"}
         self.load_warnings: List[str] = []
         self.counts: Dict[str, int] = {}
 
@@ -457,6 +485,11 @@ class DriftReport:
 
     def add_warn(self, check: str, pv: str, device: str = "") -> None:
         self.warns.append({"check": check, "pv": pv, "device": device})
+
+    def add_known_gap(self, pv: str, device: str, reason: str) -> None:
+        self.known_gaps.append(
+            {"check": "not_simulated", "pv": pv, "device": device, "reason": reason}
+        )
 
     @property
     def has_fails(self) -> bool:
@@ -490,7 +523,15 @@ def run_drift_check(
     missing_by_device = _group_missing_by_device(missing, by_device)
     for dev_name, dev_missing in sorted(missing_by_device.items()):
         for pv in sorted(dev_missing):
-            report.add_fail("missing_from_sim", pv, dev_name)
+            if dev_name in NOT_SIMULATED:
+                report.add_known_gap(pv, dev_name, NOT_SIMULATED[dev_name])
+            else:
+                report.add_fail("missing_from_sim", pv, dev_name)
+    for dev_name in sorted(set(NOT_SIMULATED) - set(missing_by_device)):
+        report.add_warn(
+            "stale_not_simulated", dev_name,
+            "listed in NOT_SIMULATED, but nothing of it is missing from the sim any more: remove it",
+        )
 
     # --- Check 2: sim serves PV no profile needs ---
     extra = pvs_b - pvs_a
@@ -511,7 +552,8 @@ def run_drift_check(
         "profile_pvs":      len(pvs_a),
         "sim_pvs":          len(pvs_b),
         "inventory_pvs":    len(pvs_i),
-        "missing_from_sim": len(missing),
+        "missing_from_sim": sum(1 for f in report.fails if f["check"] == "missing_from_sim"),
+        "not_simulated":    len(report.known_gaps),
         "extra_in_sim":     len(extra),
         "extra_in_sim_non_allowlisted": sum(
             1 for pv in extra
@@ -559,6 +601,19 @@ def _human_missing(report: DriftReport) -> List[str]:
         lines.extend(f"      MISSING  {pv}" for pv in sorted(pvlist)[:10])
         if len(pvlist) > 10:
             lines.append(f"      ... and {len(pvlist) - 10} more (run --json for full list)")
+    return lines
+
+
+def _human_known_gaps(report: DriftReport) -> List[str]:
+    """Devices that the sim does not simulate, with the reason: reported, not failed."""
+    if not report.known_gaps:
+        return []
+    by_dev: Dict[str, int] = defaultdict(int)
+    for item in report.known_gaps:
+        by_dev[item["device"]] += 1
+    lines = ["", f"  NOTE  {len(report.known_gaps)} PV(s) of devices that the sim does not simulate:"]
+    for dev_name, n in sorted(by_dev.items()):
+        lines.append(f"    {dev_name} ({n} PVs): {NOT_SIMULATED[dev_name]}")
     return lines
 
 
@@ -621,6 +676,7 @@ def _human_summary(report: DriftReport, strict: bool) -> List[str]:
         f"Sim PVs: {c['sim_pvs']}   "
         f"Inventory PVs: {c['inventory_pvs']}",
         f"Missing from sim: {c['missing_from_sim']}   "
+        f"Not simulated: {c['not_simulated']}   "
         f"Extra in sim: {c['extra_in_sim']}   "
         f"Inventory drift: {c['inventory_missing']}+{c['inventory_extra']}",
         "",
@@ -645,6 +701,7 @@ def _format_human(
     lines = ["=" * _REPORT_WIDTH, "IOS Sim Drift Check", "=" * _REPORT_WIDTH]
     lines += _human_load_warnings(report)
     lines += _human_missing(report)
+    lines += _human_known_gaps(report)
     lines += _human_extra(report, use_allowlist)
     lines += _human_inventory(report, write_mode)
     lines += _human_summary(report, strict)
@@ -666,6 +723,7 @@ def _format_json(
         "load_warnings": report.load_warnings,
         "fails": report.fails,
         "warns": report.warns,
+        "known_gaps": report.known_gaps,
     }
     return json.dumps(out, indent=2)
 

@@ -293,10 +293,19 @@ This runs `sim/check_drift.py`, which:
 |---|---|---|
 | **FAIL** | Profile needs a PV the sim doesn't serve | Add a caproto PVGroup (see below) |
 | **FAIL** | A device file failed to load | Fix the stub namespace in `check_drift.py` |
+| NOTE | A device in `NOT_SIMULATED` needs PVs the sim doesn't serve | None: reported with its reason, not a failure |
+| WARN | A device in `NOT_SIMULATED` has nothing missing any more | Remove it from `NOT_SIMULATED` |
 | WARN | Sim serves a PV no device requests | May be dead; consider removing |
 | WARN | `pv_inventory.py` diverges from the live walk | Run `--write` (see below) |
 
 Exit code: `0` if no FAILs, `1` if any FAIL (use `--strict` to also exit `1` on WARNs).
+
+**Devices that are not simulated.** `NOT_SIMULATED` in `check_drift.py` names the devices of the
+profile whose PVs the sim does not (fully) serve, with the reason. Today these are the Vortex
+(replaced by the Xspress3 at IOS) and the SPECS analyzer (used only by the multi-spectra plans).
+Nothing that the sim's Queueserver may run (`sim/qs/user_group_permissions.yaml`) uses them. Their
+missing PVs are listed as known gaps in the report (`known_gaps` in the JSON) instead of failing the
+check. Add a device there only with a reason, and only when no plan that the sim runs needs it.
 
 ### Typical workflow after changing a device
 
