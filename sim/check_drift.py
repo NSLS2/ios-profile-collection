@@ -790,6 +790,12 @@ def main() -> int:
         ))
 
     # --write: regenerate pv_inventory.py
+    if args.write and report.load_warnings:
+        # by_device lacks the devices of the files that did not load: writing it would drop their PVs
+        # from the inventory. Warnings of the inventory itself (drift) do not stop it: --write repairs them.
+        print("\n  --write: NOT regenerated: a device file of the profile failed to load (see above). "
+              "Fix it first, so that the inventory is not written without its devices.")
+        return 1
     if args.write:
         inv_path = args.inv_path or (_SIM_DIR / "pv_inventory.py")
         _write_inventory(by_device, inv_path)

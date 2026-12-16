@@ -134,8 +134,9 @@ def main() -> int:
         print(json.dumps(result, indent=2))
     else:
         _print(result)
+    # a profile file that did not load leaves the ground truth incomplete, as check_drift.py counts it
     clean = not (result["differs"] or result["happi_only"] or result["profile_only"]
-                 or result["happi_errors"] or result["not_served"])
+                 or result["happi_errors"] or result["not_served"] or result["profile_load_warnings"])
     return 0 if clean else 1
 
 
