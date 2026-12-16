@@ -141,6 +141,26 @@ def test_sim_start_points_the_xspress3_files_at_the_data_directory_of_the_simula
     assert "exec_files=sim/qs/zz-sim-paths.py" in task  # after the startup files, which build xs3
 
 
+def test_the_shared_file_is_not_made_outside_the_data_directory_through_a_symlink():
+    from sim.pvgroups import xspress3
+
+    with tempfile.TemporaryDirectory() as tmp, tempfile.TemporaryDirectory() as elsewhere:
+        data = pathlib.Path(tmp)
+        outside = pathlib.Path(elsewhere)
+        (data / ".shared").symlink_to(outside, target_is_directory=True)  # the directory is a link to another
+        error = raises(ValueError, xspress3.ensure_shared_file, data, 64)
+        assert "outside the data directory" in str(error)
+        assert list(outside.iterdir()) == []  # nothing was created there
+    with tempfile.TemporaryDirectory() as tmp, tempfile.TemporaryDirectory() as elsewhere:
+        data = pathlib.Path(tmp)
+        target = pathlib.Path(elsewhere) / "other.h5"
+        target.write_bytes(b"not mine")
+        (data / ".shared").mkdir()
+        (data / ".shared" / xspress3.SHARED_NAME).symlink_to(target)  # and so is the file
+        raises(ValueError, xspress3.ensure_shared_file, data, 64)
+        assert target.read_bytes() == b"not mine"  # not truncated
+
+
 class _FakeCounter:
     """The image counter of a detector: a readback that can be read and subscribed to."""
 

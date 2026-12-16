@@ -267,6 +267,10 @@ def ensure_shared_file(directory: pathlib.Path | None = None, frames: int | None
     directory = directory or data_dir()
     frames = frames or int(os.environ.get("IOS_SIM_XS3_FRAMES", "20000"))
     path = directory / ".shared" / SHARED_NAME
+    # Like Capture and CreateDirectory: nothing is opened or created outside the data directory, whatever
+    # a symlink (.shared, or the file itself) points to
+    if not _inside(directory.resolve(), path):
+        raise ValueError(f"the shared file {path} is outside the data directory {directory}")
     if path.exists():
         with h5py.File(path, "r") as handle:
             if DATASET in handle and handle[DATASET].shape[0] >= frames:
