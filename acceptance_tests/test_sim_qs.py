@@ -116,6 +116,23 @@ def test_the_xspress3_serves_the_names_of_the_profiles_class_and_only_below_the_
         assert not xspress3._inside(directory, directory / ".." / "elsewhere")
 
 
+def test_sim_start_does_not_leave_the_gateways_of_the_shell_enabled():
+    import subprocess
+
+    code = (
+        "import os, sys\n"
+        "os.environ['EPICS_CA_NAME_SERVERS'] = 'gateway.example:5064'\n"
+        "os.environ['EPICS_PVA_NAME_SERVERS'] = 'gateway.example:5075'\n"
+        "os.environ['EPICS_PVA_ADDR_LIST'] = '10.1.2.3'\n"
+        "import sim.externals.pre_exec\n"
+        "print(os.environ.get('EPICS_CA_NAME_SERVERS'), os.environ.get('EPICS_PVA_NAME_SERVERS'),"
+        " os.environ['EPICS_PVA_ADDR_LIST'], os.environ['EPICS_PVA_AUTO_ADDR_LIST'])\n"
+    )
+    done = subprocess.run([sys.executable, "-c", code], cwd=ROOT, capture_output=True, text=True, timeout=120)
+    assert done.returncode == 0, done.stderr[-500:]
+    assert done.stdout.strip().splitlines()[-1] == "None None 127.0.0.1 NO", done.stdout[-300:]
+
+
 class _FakeCounter:
     """The image counter of a detector: a readback that can be read and subscribed to."""
 

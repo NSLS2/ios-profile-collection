@@ -65,6 +65,13 @@ os.environ["EPICS_CA_REPEATER_PORT"]     = str(int(_ca_port) + 1)
 os.environ["EPICS_CAS_AUTO_BEACON_ADDR_LIST"] = "no"
 os.environ["EPICS_CAS_BEACON_ADDR_LIST"] = "127.0.0.1"
 
+# A CA or PVA gateway of the shell ("name server") is searched whatever the address lists say, and
+# would let the profile's production-named devices reach real IOCs: none, as in sim/qs/guard.py.
+os.environ["EPICS_PVA_ADDR_LIST"]        = "127.0.0.1"
+os.environ["EPICS_PVA_AUTO_ADDR_LIST"]   = "NO"
+for _name in ("EPICS_CA_NAME_SERVERS", "EPICS_PVA_NAME_SERVERS"):
+    os.environ.pop(_name, None)
+
 _log.info("SIM: EPICS CA -> 127.0.0.1 (port %s)", _ca_port)
 
 # ---------------------------------------------------------------------------
