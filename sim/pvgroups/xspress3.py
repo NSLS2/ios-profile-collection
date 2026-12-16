@@ -277,7 +277,7 @@ def ensure_shared_file(directory: pathlib.Path | None = None, frames: int | None
                 return path
     path.parent.mkdir(parents=True, exist_ok=True)
     one = spectrum(1.0, np.random.default_rng(2026)).reshape(1, 1, N_BINS)
-    chunk = 256
+    chunk = min(256, frames)   # a chunk cannot be longer than the dataset
     with h5py.File(path, "w") as handle:
         dataset = handle.create_dataset(
             DATASET, shape=(frames, 1, N_BINS), dtype="int32", chunks=(chunk, 1, N_BINS),

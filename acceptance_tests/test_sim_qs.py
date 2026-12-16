@@ -161,6 +161,17 @@ def test_the_shared_file_is_not_made_outside_the_data_directory_through_a_symlin
         assert target.read_bytes() == b"not mine"  # not truncated
 
 
+def test_a_shared_file_with_fewer_than_256_frames_can_be_made():
+    import h5py
+
+    from sim.pvgroups import xspress3
+
+    with tempfile.TemporaryDirectory() as tmp:
+        path = xspress3.ensure_shared_file(pathlib.Path(tmp), frames=64)  # the chunk is 256 frames otherwise
+        with h5py.File(path, "r") as handle:
+            assert handle[xspress3.DATASET].shape == (64, 1, xspress3.N_BINS)
+
+
 class _FakeCounter:
     """The image counter of a detector: a readback that can be read and subscribed to."""
 
