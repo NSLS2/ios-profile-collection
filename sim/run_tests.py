@@ -11,10 +11,14 @@ performs, verifying that:
   2. The existing acceptance test passes: ``count([sclr], num=5)``.
   3. A short motor scan completes: ``scan([sclr], appes_x, 0, 1, 3)``.
 
-Usage (requires the sim IOC to already be running)::
+Usage (requires the sim IOC to already be running, on a port that is not 5064)::
 
-    EPICS_CA_ADDR_LIST=127.0.0.1 EPICS_CA_AUTO_ADDR_LIST=NO \\
-        python sim/run_tests.py
+    IOS_SIM_CA_PORT=5864 python sim/run_tests.py
+
+The tests write to PVs with the names of the real beamline's. Before anything is imported or created,
+sim/qs/guard.py confines the process to 127.0.0.1 and the port of IOS_SIM_CA_PORT (which must be
+set, and not 5064, where a real IOC answers), clears any CA or PVA gateway, and checks that the
+simulation's sentinel PV answers: otherwise nothing runs.
 
 Or via pixi::
 
@@ -33,13 +37,11 @@ import logging
 # Repo root on path
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
-# Set EPICS addressing before any ophyd import
-os.environ.setdefault("EPICS_CA_ADDR_LIST",      "127.0.0.1")
-os.environ.setdefault("EPICS_CA_AUTO_ADDR_LIST",  "NO")
+# Confine the process to the simulation (loopback, its port, no gateway, its sentinel PV), then apply the
+# service stubs, before any ophyd import or device
+from sim.qs import guard  # noqa: E402
 
-# Apply service stubs so the test environment mirrors the profile session
-from sim.externals.stubs import apply_all
-apply_all()
+guard.enforce(os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 
 # Set ophyd defaults before any device is instantiated
 try:

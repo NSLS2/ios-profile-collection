@@ -75,8 +75,9 @@ sim-list-pvs = "python sim/run_iocs.py --list-pvs"
 # Print the PV inventory derived from ophyd device definitions
 sim-pv-types = "python -c 'import sys; sys.path.insert(0,\".\"); from sim.pv_inventory import get_pv_types; get_pv_types()'"
 
-# Run the acceptance test suite against the sim IOC (non-interactive)
-sim-test = { cmd = "bash -c 'export IOS_SIM_DATA_DIR=/tmp/ios-sim-data; python sim/run_iocs.py & IOC_PID=$!; sleep 12; trap \"kill $IOC_PID 2>/dev/null\" EXIT; EPICS_CA_ADDR_LIST=127.0.0.1 EPICS_CA_AUTO_ADDR_LIST=NO python sim/run_tests.py'" }
+# Run the acceptance test suite against the sim IOC (non-interactive), on port 5864 (not the 5064 of the
+# real IOCs) and in a data directory of its own that is removed afterwards
+sim-test = { cmd = "bash -c 'export IOS_SIM_CA_PORT=${IOS_SIM_CA_PORT:-5864} IOS_SIM_DATA_DIR=$(mktemp -d); python sim/run_iocs.py & IOC_PID=$!; trap \"kill $IOC_PID 2>/dev/null; rm -rf $IOS_SIM_DATA_DIR\" EXIT; python sim/qs/wait_for_sim.py --timeout 90 && python sim/run_tests.py'" }
 
 # Drift check: compare real profile devices against the sim IOC (fast, no IOC needed).
 # Exit 0 = no FAILs; exit 1 = gaps found (add PVGroups or run --write).

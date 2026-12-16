@@ -147,6 +147,51 @@ def test_a_shared_file_with_fewer_than_256_frames_can_be_made():
             assert handle[xspress3.DATASET].shape == (64, 1, xspress3.N_BINS)
 
 
+def _run_tests_with(extra, drop=()):
+    import subprocess
+
+    env = {k: v for k, v in os.environ.items() if k not in drop}
+    env.update(extra)
+    return subprocess.run([sys.executable, str(ROOT / "sim" / "run_tests.py")], cwd=ROOT, env=env,
+                          capture_output=True, text=True, timeout=120)
+
+
+def test_the_test_runner_refuses_to_run_unless_the_simulation_answers_on_its_own_port():
+    # it writes to PVs with production names: no port, the port of the real IOCs, or a port where nothing
+    # answers with the sentinel (with a gateway in the environment, as on a beamline workstation) all stop it
+    # before any device exists
+    done = _run_tests_with({}, drop=("IOS_SIM_CA_PORT",))
+    assert done.returncode != 0 and "IOS_SIM_CA_PORT" in done.stderr, done.stderr[-400:]
+    done = _run_tests_with({"IOS_SIM_CA_PORT": "5064"})
+    assert done.returncode != 0 and "default" in done.stderr, done.stderr[-400:]
+    done = _run_tests_with({"IOS_SIM_CA_PORT": "59998", "EPICS_CA_NAME_SERVERS": "gateway.example:5064",
+                            "EPICS_CA_ADDR_LIST": "10.1.2.3"})
+    assert done.returncode != 0 and "IOS-SIM:Sentinel" in done.stderr, done.stderr[-400:]
+    assert "Results:" not in done.stdout  # no test ran
+
+
+def test_the_test_runner_is_confined_before_it_imports_ophyd():
+    import ast
+
+    tree = ast.parse((ROOT / "sim" / "run_tests.py").read_text())
+    guarded = imported = None
+    for number, node in enumerate(tree.body):
+        text = ast.dump(node)
+        if guarded is None and "enforce" in text and "guard" in text:
+            guarded = number
+        if imported is None and isinstance(node, (ast.Import, ast.ImportFrom, ast.Try)) and "ophyd" in text:
+            imported = number
+    assert guarded is not None and imported is not None and guarded < imported, (guarded, imported)
+
+
+def test_only_the_guard_and_the_offline_walk_set_the_address_lists_of_a_client():
+    allowed = {"guard.py", "check_drift.py"}  # the walk of the profile's devices connects to nothing
+    for path in (ROOT / "sim").rglob("*.py"):
+        text = path.read_text()
+        if path.name not in allowed and ('setdefault("EPICS_CA_ADDR_LIST"' in text or "setdefault('EPICS_CA_ADDR_LIST'" in text):
+            raise AssertionError(f"{path.relative_to(ROOT)} lets a variable of the shell decide where its clients connect")
+
+
 class _FakeCounter:
     """The image counter of a detector: a readback that can be read and subscribed to."""
 
