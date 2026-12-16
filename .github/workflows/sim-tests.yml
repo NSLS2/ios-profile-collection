@@ -1,0 +1,217 @@
+# .github/workflows/sim-tests.yml
+# ---------------------------------
+# CI for the IOS sim IOC stack.  Two jobs run in parallel:
+#
+#   drift-check   (Source A vs B — fast, no live IOC, no services)
+#     Loads the real profile device definitions offline, walks their PV set,
+#     and compares against what the sim IOC serves.  Fails the build if any
+#     profile PV is missing from the sim.  This is the primary guard against
+#     sim drift when startup/*.py devices change.
+#
+#   integration   (Source C — heavier, requires live IOC + redis)
+#     Starts the caproto sim IOC, runs the full acceptance test suite
+#     (count([sclr], num=5) and a motor scan), and verifies all device
+#     families connect.  This is the end-to-end confirmation that A↔B
+#     coverage holds at runtime.
+#
+#   offline       (the offline suites of acceptance_tests/ — no IOC, no network)
+#     The guard of the mock Queueserver, the simulated beam and Xspress3, the mock's permissions and startup
+#     directory, the drift check and the inventory. They need the qs-sim environment, and not pytest.
+#
+# Triggered on:
+#   - push / PR to main or ioc-mocks branches touching sim/**, startup/** or acceptance_tests/**
+#   - manual dispatch
+
+name: Sim IOC tests
+
+on:
+  push:
+    branches: [main, ioc-mocks]
+    paths:
+      - "sim/**"
+      - "startup/**"
+      - "acceptance_tests/**"
+      - "pixi.toml"
+      - "pixi.lock"
+      - ".github/workflows/sim-tests.yml"
+  pull_request:
+    branches: [main]
+    paths:
+      - "sim/**"
+      - "startup/**"
+      - "acceptance_tests/**"
+      - "pixi.toml"
+      - "pixi.lock"
+      - ".github/workflows/sim-tests.yml"
+  workflow_dispatch:
+
+jobs:
+
+  # ---------------------------------------------------------------------------
+  # Job 1: drift-check  (Source A vs B — fast, no live IOC)
+  # ---------------------------------------------------------------------------
+  drift-check:
+    name: "Drift check (Source A vs B)"
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install pixi
+        uses: prefix-dev/setup-pixi@v0.8.1
+        with:
+          pixi-version: "v0.86.0"
+          cache: true
+          environments: sim
+
+      - name: Install sim environment
+        run: pixi install --environment sim
+        env:
+          UV_LOCK_TIMEOUT: "1200"
+
+      - name: Run drift check
+        # --json for structured CI output; --strict promotes inventory WARNs
+        # to FAILs so a stale pv_inventory.py also breaks the build.
+        # Remove --strict if inventory drift alone should not block merges.
+        run: |
+          pixi run --environment sim python sim/check_drift.py --json --strict \
+            | tee drift-report.json
+          # Re-run in human-readable mode for the log (exit code from first run)
+          pixi run --environment sim python sim/check_drift.py || true
+        env:
+          UV_LOCK_TIMEOUT: "1200"
+
+      - name: Upload drift report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: drift-report
+          path: drift-report.json
+
+      - name: Fail if drift detected
+        run: |
+          RESULT=$(python3 -c "import json; d=json.load(open('drift-report.json')); print(d['result'])")
+          echo "Drift check result: $RESULT"
+          if [ "$RESULT" != "ok" ]; then
+            echo ""
+            echo "The sim IOC is missing PVs that the profile requires."
+            echo "Run 'pixi run sim-check-drift' locally for the full report."
+            echo "Then update sim/pvgroups/ and/or run 'pixi run sim-write-inventory'."
+            exit 1
+          fi
+
+  # ---------------------------------------------------------------------------
+  # Job 2: integration  (Source C — live IOC + acceptance tests)
+  # ---------------------------------------------------------------------------
+  integration:
+    name: "Integration tests (Source C, live IOC)"
+    runs-on: ubuntu-latest
+
+    services:
+      # Redis — replaces the production TLS redis in sim mode.
+      # stubs.py overrides configure_base to use this plaintext
+      # container (redis_ssl=False, host=localhost).
+      redis:
+        image: redis:7-alpine
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 10
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install pixi
+        uses: prefix-dev/setup-pixi@v0.8.1
+        with:
+          pixi-version: "v0.86.0"
+          cache: true
+          environments: sim
+
+      - name: Install sim environment
+        run: pixi install --environment sim
+        env:
+          UV_LOCK_TIMEOUT: "1200"
+
+      - name: Start caproto sim IOC (background)
+        # Port 5864, not the 5064 of the real IOCs: sim/qs/guard.py (which run_tests.py runs first) refuses 5064.
+        # wait_for_sim.py waits for the sentinel PV that only the simulation serves, instead of a fixed sleep.
+        run: |
+          pixi run --environment sim python sim/run_iocs.py &
+          echo "IOC_PID=$!" >> "$GITHUB_ENV"
+          pixi run --environment sim python sim/qs/wait_for_sim.py --timeout 90
+        env:
+          IOS_SIM_CA_PORT: "5864"
+          IOS_SIM_DATA_DIR: "/tmp/ios-sim-data"   # the simulated Xspress3 writes its one shared file here
+          EPICS_CAS_AUTO_BEACON_ADDR_LIST: "no"
+          EPICS_CAS_BEACON_ADDR_LIST: "127.0.0.1"
+          UV_LOCK_TIMEOUT: "1200"
+
+      - name: Verify IOC PV count (>2000 expected)
+        run: |
+          COUNT=$(pixi run --environment sim python sim/run_iocs.py --list-pvs 2>/dev/null | wc -l)
+          echo "Sim IOC serves $COUNT PVs"
+          test "$COUNT" -gt 2000
+        env:
+          UV_LOCK_TIMEOUT: "1200"
+
+      - name: Run acceptance test suite
+        # sim/run_tests.py exercises:
+        #   - CA connectivity for all device families
+        #   - ophyd device connect (EpicsMotor, EpicsSignal)
+        #   - count([sclr], num=5)  — existing acceptance_tests/01 scenario
+        #   - scan([sclr], appes_x, 0, 1, 3)  — motor scan smoke test
+        #   - the Xspress3: stage, trigger, read, ROI totals, the run's file
+        run: |
+          pixi run --environment sim python sim/run_tests.py
+        env:
+          IOS_SIM_CA_PORT: "5864"   # run_tests.py confines itself to 127.0.0.1 and this port
+          IOS_SIM_DATA_DIR: "/tmp/ios-sim-data"
+          IOS_SIM_KAFKA: ""       # Kafka container not started in CI
+          UV_LOCK_TIMEOUT: "1200"
+
+      - name: Stop sim IOC
+        if: always()
+        run: kill "$IOC_PID" 2>/dev/null || true
+
+  # ---------------------------------------------------------------------------
+  # Job 3: offline  (the offline suites of acceptance_tests/)
+  # ---------------------------------------------------------------------------
+  offline:
+    name: "Offline suites (acceptance_tests/)"
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install pixi
+        uses: prefix-dev/setup-pixi@v0.8.1
+        with:
+          pixi-version: "v0.86.0"
+          cache: true
+          environments: qs-sim
+
+      - name: Install qs-sim environment
+        run: pixi install --environment qs-sim
+        env:
+          UV_LOCK_TIMEOUT: "1200"
+
+      - name: Run the offline suites
+        # Each file runs as a script (the qs-sim environment has no pytest) and exits 1 if a test fails.
+        # test_xas_edge_plans.py needs pytest and stays out.
+        run: |
+          status=0
+          for suite in test_sim_qs test_sim_beam test_check_drift; do
+            echo "::group::$suite"
+            pixi run --environment qs-sim python "acceptance_tests/$suite.py" || status=1
+            echo "::endgroup::"
+          done
+          exit "$status"
+        env:
+          UV_LOCK_TIMEOUT: "1200"

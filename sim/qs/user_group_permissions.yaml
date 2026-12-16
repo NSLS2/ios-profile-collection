@@ -1,0 +1,40 @@
+# Permissions of the mock Queueserver (IOS, simulated devices; never copy this to the real
+# beamline's Queueserver, which only IOS administrators configure).
+#
+# Plans are matched by exact name (a regular expression would start with a colon). "primary" is
+# the group of the HTTP server's single user API key and may run the plans the XAS experiment
+# model builds plus two diagnostics.
+# Devices are the simulated ones, except the two that are not (see forbidden_devices of "primary"): the plans
+# take plain values, not devices.
+user_groups:
+  root:  # all plans and devices (required by the Queueserver)
+    allowed_plans:
+      - null
+    forbidden_plans:
+      - null
+    allowed_devices:
+      - null
+    forbidden_devices:
+      - null
+  primary:
+    allowed_plans:
+      - "xas_edge_ascan"
+      - "xas_pd_ascan"
+      - "XAS_scan"
+      - "PD_scan"
+      - "find_sample"
+      - "count"
+      - "mv"
+    forbidden_plans:
+      - null
+    allowed_devices:
+      - null
+    # The Vortex and the SPECS analyzer are not simulated (NOT_SIMULATED in sim/check_drift.py). A plan that
+    # stages one of them, such as count([specs]), would stall the queue; without the device in the list of the
+    # group the name stays a string and the plan fails at once when it starts. The item is still accepted
+    # when it is added: the queueserver does not look at device names then. ':?' is a pattern for the full
+    # name, which takes in the subdevices (specs.cam, vortex.mca ...); vortex_x, the motor of the Vortex, is
+    # simulated and stays.
+    forbidden_devices:
+      - ':?^specs(\..*)?$'
+      - ':?^vortex(\..*)?$'
