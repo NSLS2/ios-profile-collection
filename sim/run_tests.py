@@ -301,6 +301,47 @@ def test_xspress3() -> None:
         fail("xs3", f"{type(exc).__name__}: {exc}")
 
 # ---------------------------------------------------------------------------
+# Test 6: a simulated shutter shows the labels that the profile's TwoButtonShutter waits for
+# ---------------------------------------------------------------------------
+
+def _profile_shutter_labels() -> dict:
+    """open_val and close_val of TwoButtonShutter in startup/11-valves.py, read from the file (it is not
+    run: it defines the real shutters too)."""
+    import ast
+    import pathlib
+
+    path = pathlib.Path(__file__).resolve().parents[1] / "startup" / "11-valves.py"
+    node = next(n for n in ast.parse(path.read_text()).body
+                if isinstance(n, ast.ClassDef) and n.name == "TwoButtonShutter")
+    return {t.id: ast.literal_eval(n.value) for n in node.body if isinstance(n, ast.Assign)
+            for t in n.targets if isinstance(t, ast.Name) and t.id in ("open_val", "close_val")}
+
+
+def test_shutter() -> None:
+    print("\n── Shutter: the status after an open and a close  [profile labels] ──")
+    try:
+        from ophyd import EpicsSignal, EpicsSignalRO
+
+        labels = _profile_shutter_labels()
+        status = EpicsSignalRO("XF:23ID-PPS{Sh:FE}Pos-Sts", name="status", string=True)
+        open_cmd = EpicsSignal("XF:23ID-PPS{Sh:FE}Cmd:Opn-Cmd", name="open_cmd")
+        close_cmd = EpicsSignal("XF:23ID-PPS{Sh:FE}Cmd:Cls-Cmd", name="close_cmd")
+        for signal in (status, open_cmd, close_cmd):
+            signal.wait_for_connection(timeout=10)
+        # TwoButtonShutter.set() waits for the status to read open_val after an open and close_val after a
+        # close; the commands are the enum indexes 1 (Open) and 2 (Close)
+        for name, command, wanted in (("Close", close_cmd, labels["close_val"]),
+                                      ("Open", open_cmd, labels["open_val"])):
+            command.put(1 if name == "Open" else 2, wait=True)
+            time.sleep(0.5)
+            if status.get() != wanted:
+                fail(f"shutter {name}", f"status {status.get()!r}, the profile waits for {wanted!r}")
+                return
+        ok(f"fe_shutter: Close reads {labels['close_val']!r}, Open reads {labels['open_val']!r}")
+    except Exception as exc:
+        fail("shutter", f"{type(exc).__name__}: {exc}")
+
+# ---------------------------------------------------------------------------
 # Main
 # ---------------------------------------------------------------------------
 
@@ -314,6 +355,7 @@ def main() -> int:
     test_count_sclr()
     test_motor_scan()
     test_xspress3()
+    test_shutter()
 
     print(f"\n{'=' * 60}")
     print(f"Results: {len(passed)} passed, {len(failed)} failed")

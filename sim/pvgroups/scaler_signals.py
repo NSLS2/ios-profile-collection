@@ -15,7 +15,7 @@ so its behavioural fidelity matters most in Phase 1.
 
 Shutter PVs carry enum strings matching what TwoButtonShutter expects::
 
-    Pos-Sts   : ('Unknown', 'Open', 'Closed', 'Not Closed')
+    Pos-Sts   : ('Not Closed', 'Closed', 'Unknown')
     Cmd:Opn-Cmd / Cmd:Cls-Cmd : ('None', 'Open', 'Close')
     Sts:FailCls-Sts / Sts:FailOpn-Sts : ('OK', 'Fail')
 """
@@ -394,8 +394,9 @@ class StandaloneSignalsIOC(PVGroup):
 # ---------------------------------------------------------------------------
 
 # Open is 0 and Closed is 1: the suspenders of 99-settings.py (SuspendBoolHigh) suspend a plan
-# while the position status is high, that is, while the shutter is closed.
-_SHUTTER_POS_ENUMS    = ("Open", "Closed", "Unknown", "Not Closed")
+# while the position status is high, that is, while the shutter is closed. The label of 0 is what the
+# profile waits for after it opens a shutter (TwoButtonShutter.open_val in 11-valves.py): "Not Closed".
+_SHUTTER_POS_ENUMS    = ("Not Closed", "Closed", "Unknown")
 _SHUTTER_CMD_ENUMS    = ("None", "Open", "Close")
 _SHUTTER_FAIL_ENUMS   = ("OK", "Fail")
 
@@ -403,7 +404,7 @@ _SHUTTER_FAIL_ENUMS   = ("OK", "Fail")
 class ShutterIOC(PVGroup):
     """Simulated TwoButtonShutter for fe_shutter, ds_shutter, us_shutter.
 
-    Pos-Sts starts as 'Open' (index 0) so the SuspendBoolHigh suspenders
+    Pos-Sts starts as 'Not Closed' (index 0: open) so the SuspendBoolHigh suspenders
     installed in 99-settings.py do not trigger (they suspend on high=closed).
     """
 
@@ -411,7 +412,7 @@ class ShutterIOC(PVGroup):
                           enum_strings=_SHUTTER_CMD_ENUMS)
     cls_cmd  = pvproperty(name="Cmd:Cls-Cmd", value=0, dtype=ChannelType.ENUM,
                           enum_strings=_SHUTTER_CMD_ENUMS)
-    # Pos-Sts: 0=Open, 1=Closed, 2=Unknown, 3=Not Closed — start open (0)
+    # Pos-Sts: 0=Not Closed (open), 1=Closed, 2=Unknown — start open (0)
     pos_sts  = pvproperty(name="Pos-Sts", value=0, dtype=ChannelType.ENUM,
                           enum_strings=_SHUTTER_POS_ENUMS, read_only=True)
     fail_cls = pvproperty(name="Sts:FailCls-Sts", value=0, dtype=ChannelType.ENUM,
@@ -421,7 +422,7 @@ class ShutterIOC(PVGroup):
 
     @opn_cmd.putter
     async def opn_cmd(self, instance, value):
-        await self.pos_sts.write(0)   # 'Open'
+        await self.pos_sts.write(0)   # 'Not Closed': open
         return 0   # reset command
 
     @cls_cmd.putter
