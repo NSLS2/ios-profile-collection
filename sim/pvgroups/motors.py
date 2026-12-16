@@ -161,6 +161,7 @@ MOTOR_PREFIX_MAP: dict[str, str] = {
     "dm2_xgap":    "XF:23ID2-OP{{DM2:Slt-Ax:XGap}}Mtr",
     "dm2_xctr":    "XF:23ID2-OP{{DM2:Slt-Ax:XCtr}}Mtr",
     "kb_roll":     "XF:23ID2-OP{{KB:base-Ax:Theta}}Mtr",
+    "kb_vert":     "XF:23ID2-OP{{KB:base-Ax:Y_prime}}Mtr",
     "kb_yi":       "XF:23ID2-OP{{KB:base-Ax:InB}}Mtr",
     "kb_yo":       "XF:23ID2-OP{{KB:base-Ax:OutB}}Mtr",
     "kb_x":        "XF:23ID2-OP{{KB:base-Ax:X}}Mtr",
@@ -185,8 +186,4 @@ MOTOR_PREFIX_MAP: dict[str, str] = {
     "pgm_x":       "XF:23ID2-OP{{Mono-Ax:MirX}}Mtr",
     "pgm_grt_pit": "XF:23ID2-OP{{Mono-Ax:GrtP}}Mtr",
     "pgm_grt_x":   "XF:23ID2-OP{{Mono-Ax:GrtX}}Mtr",
-    # M3A (MotorMirror)
-    "m3a_x":       "XF:23ID2-OP{{Mir:3A-Ax:XAvg}}Mtr",
-    "m3a_pit":     "XF:23ID2-OP{{Mir:3A-Ax:P}}Mtr",
-    "m3a_bdr":     "XF:23ID2-OP{{Mir:3A-Ax:Bdr}}Mtr",
 }
