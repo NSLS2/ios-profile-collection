@@ -58,6 +58,12 @@ def test_the_walk_of_an_ophyd_signal_with_a_write_pv_has_both():
     assert check_drift._walk_pvs(EpicsSignalRO("T:ro", name="ro")) == {"T:ro"}
 
 
+def test_the_entry_point_of_the_inventory_follows_the_generated_builder():
+    source = (ROOT / "sim" / "pv_inventory.py").read_text()
+    assert source.index('if __name__ == "__main__"') > source.index(check_drift._AUTOGEN_MARKER_END)
+    tree = ast.parse(source)
+    builders = [n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == "build_inventory"]
+    assert builders[-1].lineno > source[: source.index(check_drift._AUTOGEN_MARKER_START)].count("\n")
 
 
 if __name__ == "__main__":
