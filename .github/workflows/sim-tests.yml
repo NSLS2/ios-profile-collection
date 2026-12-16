@@ -14,8 +14,12 @@
 #     families connect.  This is the end-to-end confirmation that A↔B
 #     coverage holds at runtime.
 #
+#   offline       (the offline suites of acceptance_tests/ — no IOC, no network)
+#     The guard of the mock Queueserver, the simulated beam and Xspress3, the mock's permissions and startup
+#     directory, the drift check and the inventory. They need the qs-sim environment, and not pytest.
+#
 # Triggered on:
-#   - push / PR to main or ioc-mocks branches touching sim/** or startup/**
+#   - push / PR to main or ioc-mocks branches touching sim/**, startup/** or acceptance_tests/**
 #   - manual dispatch
 
 name: Sim IOC tests
@@ -26,6 +30,7 @@ on:
     paths:
       - "sim/**"
       - "startup/**"
+      - "acceptance_tests/**"
       - "pixi.toml"
       - "pixi.lock"
       - ".github/workflows/sim-tests.yml"
@@ -34,8 +39,10 @@ on:
     paths:
       - "sim/**"
       - "startup/**"
+      - "acceptance_tests/**"
       - "pixi.toml"
       - "pixi.lock"
+      - ".github/workflows/sim-tests.yml"
   workflow_dispatch:
 
 jobs:
@@ -54,7 +61,7 @@ jobs:
       - name: Install pixi
         uses: prefix-dev/setup-pixi@v0.8.1
         with:
-          pixi-version: "v0.83.0"
+          pixi-version: "v0.86.0"
           cache: true
           environments: sim
 
@@ -122,7 +129,7 @@ jobs:
       - name: Install pixi
         uses: prefix-dev/setup-pixi@v0.8.1
         with:
-          pixi-version: "v0.83.0"
+          pixi-version: "v0.86.0"
           cache: true
           environments: sim
 
@@ -132,12 +139,17 @@ jobs:
           UV_LOCK_TIMEOUT: "1200"
 
       - name: Start caproto sim IOC (background)
+        # Port 5864, not the 5064 of the real IOCs: sim/qs/guard.py (which run_tests.py runs first) refuses 5064.
+        # wait_for_sim.py waits for the sentinel PV that only the simulation serves, instead of a fixed sleep.
         run: |
           pixi run --environment sim python sim/run_iocs.py &
-          echo "IOC_PID=$!" >> $GITHUB_ENV
-          sleep 15
+          echo "IOC_PID=$!" >> "$GITHUB_ENV"
+          pixi run --environment sim python sim/qs/wait_for_sim.py --timeout 90
         env:
+          IOS_SIM_CA_PORT: "5864"
           IOS_SIM_DATA_DIR: "/tmp/ios-sim-data"   # the simulated Xspress3 writes its one shared file here
+          EPICS_CAS_AUTO_BEACON_ADDR_LIST: "no"
+          EPICS_CAS_BEACON_ADDR_LIST: "127.0.0.1"
           UV_LOCK_TIMEOUT: "1200"
 
       - name: Verify IOC PV count (>2000 expected)
@@ -158,14 +170,48 @@ jobs:
         run: |
           pixi run --environment sim python sim/run_tests.py
         env:
-          EPICS_CA_ADDR_LIST: "127.0.0.1"
-          EPICS_CA_AUTO_ADDR_LIST: "NO"
-          EPICS_CAS_AUTO_BEACON_ADDR_LIST: "no"
-          EPICS_CAS_BEACON_ADDR_LIST: "127.0.0.1"
+          IOS_SIM_CA_PORT: "5864"   # run_tests.py confines itself to 127.0.0.1 and this port
           IOS_SIM_DATA_DIR: "/tmp/ios-sim-data"
           IOS_SIM_KAFKA: ""       # Kafka container not started in CI
           UV_LOCK_TIMEOUT: "1200"
 
       - name: Stop sim IOC
         if: always()
-        run: kill $IOC_PID 2>/dev/null || true
+        run: kill "$IOC_PID" 2>/dev/null || true
+
+  # ---------------------------------------------------------------------------
+  # Job 3: offline  (the offline suites of acceptance_tests/)
+  # ---------------------------------------------------------------------------
+  offline:
+    name: "Offline suites (acceptance_tests/)"
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install pixi
+        uses: prefix-dev/setup-pixi@v0.8.1
+        with:
+          pixi-version: "v0.86.0"
+          cache: true
+          environments: qs-sim
+
+      - name: Install qs-sim environment
+        run: pixi install --environment qs-sim
+        env:
+          UV_LOCK_TIMEOUT: "1200"
+
+      - name: Run the offline suites
+        # Each file runs as a script (the qs-sim environment has no pytest) and exits 1 if a test fails.
+        # test_xas_edge_plans.py needs pytest and stays out.
+        run: |
+          status=0
+          for suite in test_sim_qs test_sim_beam test_check_drift; do
+            echo "::group::$suite"
+            pixi run --environment qs-sim python "acceptance_tests/$suite.py" || status=1
+            echo "::endgroup::"
+          done
+          exit "$status"
+        env:
+          UV_LOCK_TIMEOUT: "1200"
