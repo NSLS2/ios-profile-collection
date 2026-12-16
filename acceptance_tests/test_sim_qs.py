@@ -359,6 +359,34 @@ def test_the_profiles_zmq_publisher_publishes_nothing_unless_a_proxy_for_the_sim
             os.environ["IOS_SIM_ZMQ_PROXY"] = saved_env
 
 
+# Every service that startup/ names, and the stub of sim/externals/stubs.py that keeps a simulated run away from it
+KNOWN_SERVICES = {
+    "xf23id2-ios-redis1.nsls2.bnl.gov": "_patch_configure_base",  # the Redis of nslsii.configure_base
+    "localhost:5577": "_stub_zmq_publisher",  # the port of the beamline's bluesky-0MQ-proxy
+    "xf23id-ca.nsls2.bnl.local": "_stub_amostra",  # the amostra server
+}
+
+
+def test_every_service_that_the_profile_names_is_stubbed():
+    import re
+
+    from sim.externals import stubs
+
+    pattern = re.compile(r"""[\w.-]+\.(?:bnl\.(?:gov|local))|localhost:\d+|https?://[^\s'")]+""")
+    found = {}
+    for path in sorted((ROOT / "startup").glob("[0-9]*.py")):
+        for number, line in enumerate(path.read_text(errors="replace").splitlines(), 1):
+            for match in pattern.finditer(line.split("#", 1)[0]):  # not a comment
+                found.setdefault(match.group(0), f"{path.name}:{number}")
+    unknown = {name: where for name, where in found.items() if name not in KNOWN_SERVICES}
+    assert not unknown, (
+        f"startup/ names a service that the simulation does not keep a run away from: {unknown}. Stub it in "
+        "sim/externals/stubs.py (apply_all) and add it to KNOWN_SERVICES here."
+    )
+    for name, stub in KNOWN_SERVICES.items():
+        assert hasattr(stubs, stub), f"the stub {stub} of {name} is gone"
+
+
 class _FakeCounter:
     """The image counter of a detector: a readback that can be read and subscribed to."""
 
