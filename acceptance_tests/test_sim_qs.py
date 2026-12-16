@@ -9,8 +9,11 @@ and pytest collects the same functions where it is installed. The end-to-end che
 sim/qs/smoke.py.
 """
 
+import contextlib
+import io
 import os
 import pathlib
+import runpy
 import sys
 import tempfile
 import traceback
@@ -148,12 +151,22 @@ def test_a_shared_file_with_fewer_than_256_frames_can_be_made():
 
 
 def _run_tests_with(extra, drop=()):
+    """Run sim/run_tests.py and return its exit status, stdout and stderr.
+
+    The output goes to files, not pipes: a Channel Access client may start a caRepeater that outlives it and
+    keeps the pipes open, and then ``communicate`` waits for it (on a CI runner it did, until the timeout).
+    """
     import subprocess
+    import types
 
     env = {k: v for k, v in os.environ.items() if k not in drop}
     env.update(extra)
-    return subprocess.run([sys.executable, str(ROOT / "sim" / "run_tests.py")], cwd=ROOT, env=env,
-                          capture_output=True, text=True, timeout=120)
+    with tempfile.TemporaryFile("w+") as out, tempfile.TemporaryFile("w+") as err:
+        done = subprocess.run([sys.executable, str(ROOT / "sim" / "run_tests.py")], cwd=ROOT, env=env,
+                              stdin=subprocess.DEVNULL, stdout=out, stderr=err, timeout=120, start_new_session=True)
+        out.seek(0)
+        err.seek(0)
+        return types.SimpleNamespace(returncode=done.returncode, stdout=out.read(), stderr=err.read())
 
 
 def test_the_test_runner_refuses_to_run_unless_the_simulation_answers_on_its_own_port():
@@ -281,7 +294,8 @@ def test_the_smoke_test_checks_the_files_of_the_runs_and_not_the_links_that_are_
 
     def verdict(data_dir, docs):
         check = smoke.Check()
-        smoke._check_files(data_dir, docs, check)
+        with contextlib.redirect_stdout(io.StringIO()):  # the checks print ok/FAIL: not a failure of this test
+            smoke._check_files(data_dir, docs, check)
         return check.failures
 
     with tempfile.TemporaryDirectory() as tmp:
