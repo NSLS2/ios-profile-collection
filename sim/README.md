@@ -9,6 +9,31 @@ Only the Channel Access addressing differs — the sim server binds to
 
 ---
 
+## What the simulation promises, and what it does not
+
+**The promise:** the plans that the mock Queueserver allows (`xas_edge_ascan`, `xas_pd_ascan`, `XAS_scan`,
+`PD_scan`, `find_sample`, `count`, `mv`) run to completion against the simulation, with the devices they use,
+and `pixi run sim-check-drift --strict` says that every PV the profile needs is either served or declared as
+not simulated. The simulation cannot write to anything but itself: every tool that creates EPICS clients runs
+the guard (`sim/qs/guard.py`) first.
+
+**Known limitations** (not promised, and not a reason to hold a change):
+
+- The Vortex and the SPECS analyzer are not simulated (`NOT_SIMULATED` in `sim/check_drift.py`; the report counts their PVs); the
+  mock Queueserver does not offer them, so a plan that names one fails when it starts.
+- `TwoButtonShutter.set()` of the profile (`startup/11-valves.py`) does not work with the ophyd of the sim
+  environment (1.11.2): its callbacks apply `int()` to the label that a string signal now passes. The simulated
+  shutters show the labels the class waits for; the class itself is the profile's.
+- Every Xspress3 image of every run is the same spectrum (one shared HDF5 file of 20,000 frames), and a run
+  longer than that cannot be read back.
+- PVs that no group serves are answered by the opt-in fallback with a plain value and no behaviour: a run that
+  depends on one tests nothing about it.
+- There is no interactive session on the simulation (`sim-start` was removed): the profile contacts Tiled and
+  other services when it starts, which only the mock Queueserver's startup directory handles.
+- The simulation has run on a host only through the Ansible role `skybeam_mock_queueserver` (sb1).
+
+---
+
 ## Quick start
 
 ### 1. Install the sim environment
@@ -30,6 +55,9 @@ The IOC serves about **3600 PVs** on `127.0.0.1:5064` (`IOS_SIM_CA_PORT` changes
 ```bash
 pixi run sim-test
 ```
+
+It starts the IOC on port 5864 (not the 5064 of the real IOCs; the tests refuse 5064) with a data directory of its
+own, waits for the sentinel PV, and removes the directory afterwards.
 
 Runs `sim/run_tests.py`, which exercises:
 - Low-level CA connectivity (all device families)
