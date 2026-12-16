@@ -30,6 +30,7 @@ Exit code: 0 on all-pass, 1 on any failure.
 from __future__ import annotations
 
 import os
+import pathlib
 import sys
 import time
 import logging
@@ -285,12 +286,15 @@ def test_xspress3() -> None:
             ok(f"the ROI totals follow the windows ({by_roi})")
         else:
             fail("xs3 ROI totals", f"{totals}")
-        links = [p for p in data_dir.rglob("*.h5") if p.is_symlink()]
+        # the files that the resource documents of this run name (the directory may hold the links of earlier
+        # runs, which prove nothing about this one)
+        links = sorted({pathlib.Path(r["root"]) / r["resource_path"] for r in resources})
         shared = [p for p in data_dir.rglob("xspress3-sim.h5") if not p.is_symlink()]
-        if resources and links and shared and all(p.resolve() == shared[0].resolve() for p in links):
+        if resources and links and shared and all(p.is_symlink() and p.resolve() == shared[0].resolve() for p in links):
             ok(f"the run's file ({links[-1].name}) is a link to the shared file")
         else:
             fail("xs3 file", f"resources={len(resources)} links={links} shared={shared}")
+            return
         import h5py
 
         with h5py.File(links[-1], "r") as handle:
