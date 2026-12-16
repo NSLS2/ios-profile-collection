@@ -218,11 +218,12 @@ Everything is on `127.0.0.1` on non-default ports (Channel Access 5864). The pie
   stay), and `user_group_permissions.yaml`: the group may run `xas_edge_ascan`, `xas_pd_ascan`,
   `XAS_scan`, `PD_scan`, `find_sample`, `count` and `mv`.
 - `sim/qs/smoke.py`: queues `xas_edge_ascan` and `xas_pd_ascan` items with `meta.xas`, checks that both
-  complete, that the start documents carry `meta.xas`, that a plan outside the list is refused, and that each
-  run's Xspress3 file is a link to the shared one.
+  complete, that the start documents carry `meta.xas`, that a plan outside the list is refused, and that the
+  files that the resource documents of the runs name are links to the shared one (not any link left in the data
+  directory by an earlier run).
 - The stubs keep the run metadata (`RE.md`) in the Queueserver's redis under a prefix
   (`IOS_SIM_REDIS_PREFIX`): without it a queue (a redis list) makes every run fail with `WRONGTYPE`. If
-  `IOS_SIM_DOC_LOG` is set, the worker appends every start and stop document to that file.
+  `IOS_SIM_DOC_LOG` is set, the worker appends every start, stop and resource document to that file.
 - Deployment: the Ansible role `skybeam_mock_queueserver` (NSLS2/ansible).
 
 ## Redis TLS override (WARNING)

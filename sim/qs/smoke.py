@@ -3,9 +3,10 @@
 It opens the environment, checks the plans that the group may run, queues one ``xas_edge_ascan`` and one
 ``xas_pd_ascan`` item with ``meta.xas`` (as the XAS experiment model builds them), runs them, and checks
 that both completed, that the start document of each run carries the ``xas`` metadata, and that a plan
-outside the allowlist is refused. With ``--documents`` (the file named by ``IOS_SIM_DOC_LOG``) it reads the
-start and stop documents the worker appended; with ``--data-dir`` it also checks that every run's
-Xspress3 file is a link to the shared simulated file inside that directory.
+outside the allowlist is refused, and that a plan that names a device that is not simulated fails at once. With ``--documents`` (the file named by ``IOS_SIM_DOC_LOG``) it reads the
+start, stop and resource documents the worker appended; with ``--data-dir`` (which needs ``--documents``) it
+also checks that every file that a resource document of those runs names is a link to the shared simulated
+file inside that directory, and that the Xspress3 scan made one.
 
     python sim/qs/smoke.py --url http://127.0.0.1:60612 --api-key KEY \
         --documents /tmp/ios-mock-qs/documents.jsonl --data-dir /tmp/ios-mock-qs/xspress3_data
@@ -88,6 +89,27 @@ def _check_queue(RM, check: Check, timeout: float) -> None:
         check(True, "a plan outside the allowlist (scan) is refused")
 
 
+def _check_unsimulated_devices(RM, check: Check, timeout: float = 90.0) -> None:
+    """A plan that names a device that is not simulated fails at once; it does not stall the queue.
+
+    The queueserver converts the names of devices that the group may use, so the name of a forbidden device
+    stays a string and the plan fails when it starts. A stall would reach the timeout.
+    """
+    for device in ("specs", "vortex"):
+        RM.queue_clear()
+        RM.item_add({"name": "count", "item_type": "plan", "args": [[device]]})
+        RM.queue_start()
+        try:
+            RM.wait_for_idle(timeout=timeout)
+        except TimeoutError:
+            check(False, f"count([{device}]) fails at once, as {device} is not simulated: it stalled the queue")
+            return
+        result = RM.history_get()["items"][-1].get("result", {})
+        check(result.get("exit_status") == "failed",
+              f"count([{device}]) fails at once, as {device} is not simulated ({result.get('exit_status')})")
+    RM.queue_clear()
+
+
 def _check_documents(path: pathlib.Path, check: Check) -> None:
     """The start and stop documents of the last two runs."""
     docs = documents(path)
@@ -103,12 +125,25 @@ def _check_documents(path: pathlib.Path, check: Check) -> None:
           "meta.xas carries the repeat")
 
 
-def _check_files(data_dir: pathlib.Path, check: Check) -> None:
-    """Every Xspress3 file of the runs is a link to the one shared file."""
+def _check_files(data_dir: pathlib.Path, docs: list[dict], check: Check) -> None:
+    """The files that the resource documents of the last two runs name are links to the one shared file.
+
+    Not every link in the directory: the state directory is reused, and the links of earlier runs prove
+    nothing about these.
+    """
+    data_dir = data_dir.resolve()
     shared = (data_dir / ".shared" / "xspress3-sim.h5").resolve()
-    links = [p for p in data_dir.rglob("*.h5") if p.is_symlink()]
-    check(bool(links) and all(p.resolve() == shared for p in links),
-          f"the Xspress3 files of the runs ({len(links)}) are links to the one shared file")
+    starts = [d["doc"] for d in docs if d["name"] == "start"][-2:]
+    uids = {start["uid"]: start.get("xas", {}).get("plan") for start in starts}
+    resources = [d["doc"] for d in docs if d["name"] == "resource" and d["doc"].get("run_start") in uids]
+    paths = [pathlib.Path(r["root"]) / r["resource_path"] for r in resources]
+    ok = bool(paths) and all(
+        p.is_symlink() and p.resolve() == shared and p.parent.resolve().is_relative_to(data_dir) for p in paths)
+    check(ok, f"the files that the resources of the runs name ({len(paths)}) are links to the one shared file "
+              f"in the data directory")
+    by_run = {uid: [r for r in resources if r["run_start"] == uid] for uid in uids}
+    check(all(by_run[uid] for uid, plan in uids.items() if plan == "xas_edge_ascan"),
+          "the run of xas_edge_ascan has a resource document for its Xspress3 file")
 
 
 def main() -> int:
@@ -119,6 +154,8 @@ def main() -> int:
     parser.add_argument("--data-dir", type=pathlib.Path)
     parser.add_argument("--timeout", type=float, default=240.0)
     args = parser.parse_args()
+    if args.data_dir and not args.documents:
+        parser.error("--data-dir needs --documents: the files to check are those that the resource documents name")
 
     from bluesky_queueserver_api.http import REManagerAPI
 
@@ -127,12 +164,13 @@ def main() -> int:
     RM.set_authorization_key(api_key=args.api_key)
     try:
         _check_queue(RM, check, args.timeout)
+        _check_unsimulated_devices(RM, check)  # last: it ends with a failed plan, which stops the queue
     finally:
         RM.close()
     if args.documents:
         _check_documents(args.documents, check)
     if args.data_dir:
-        _check_files(args.data_dir, check)
+        _check_files(args.data_dir, documents(args.documents), check)
 
     print("all checks passed" if not check.failures else f"{len(check.failures)} check(s) failed")
     return 1 if check.failures else 0

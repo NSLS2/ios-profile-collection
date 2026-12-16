@@ -207,9 +207,10 @@ def _patch_configure_base() -> None:
         return result
 
     def _log_documents(RE) -> None:
-        """If IOS_SIM_DOC_LOG is set, append every start and stop document to it (JSON lines).
+        """If IOS_SIM_DOC_LOG is set, append every start, stop and resource document to it (JSON lines).
 
-        The mock Queueserver's tests read it to check what a run's start document carries.
+        The mock Queueserver's tests read it to check what a run's start document carries, and which files
+        its resource documents name.
         """
         path = os.environ.get("IOS_SIM_DOC_LOG")
         if RE is None or not path:
@@ -217,12 +218,12 @@ def _patch_configure_base() -> None:
         import json
 
         def _write(name, doc):
-            if name in ("start", "stop"):
+            if name in ("start", "stop", "resource"):
                 with open(path, "a", encoding="utf-8") as handle:
                     handle.write(json.dumps({"name": name, "doc": doc}, default=str) + "\n")
 
         RE.subscribe(_write)
-        _sim_log.info("SIM: start and stop documents are appended to %s", path)
+        _sim_log.info("SIM: start, stop and resource documents are appended to %s", path)
 
     _nslsii.configure_base = _sim_configure_base
     _sim_log.info("SIM: nslsii.configure_base wrapped (redis→localhost, TLS off)")

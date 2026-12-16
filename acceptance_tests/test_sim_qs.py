@@ -266,6 +266,48 @@ def test_the_devices_that_are_not_simulated_are_forbidden_with_their_subdevices_
     assert groups["root"]["forbidden_devices"] == [None]  # the queueserver requires every device for root
 
 
+def _documents(data_dir, root, paths):
+    """The start documents of two runs (edge and photodiode) and a resource document for each path."""
+    docs = [{"name": "start", "doc": {"uid": "edge", "xas": {"plan": "xas_edge_ascan"}}},
+            {"name": "start", "doc": {"uid": "pd", "xas": {"plan": "xas_pd_ascan"}}}]
+    docs += [{"name": "resource", "doc": {"run_start": "edge", "root": str(root), "resource_path": path}}
+             for path in paths]
+    return docs
+
+
+def test_the_smoke_test_checks_the_files_of_the_runs_and_not_the_links_that_are_left_over():
+    from sim.pvgroups import xspress3
+    from sim.qs import smoke
+
+    def verdict(data_dir, docs):
+        check = smoke.Check()
+        smoke._check_files(data_dir, docs, check)
+        return check.failures
+
+    with tempfile.TemporaryDirectory() as tmp:
+        data = pathlib.Path(tmp).resolve()
+        shared = xspress3.ensure_shared_file(data, frames=64)
+        (data / "2026" / "12" / "15").mkdir(parents=True)
+        (data / "2026" / "12" / "15" / "stale_000000.h5").symlink_to(shared)  # a link of an earlier run
+        # this run's resource names a file that was not made, while the old link is there: not enough
+        assert verdict(data, _documents(data, data, ["2026/12/16/new_000000.h5"])), "a missing file passed"
+        # no resource document at all for the edge scan, with the old link there: not enough either
+        assert verdict(data, _documents(data, data, [])), "no resource passed"
+        # the file of this run is a link to the shared one: enough
+        (data / "2026" / "12" / "16").mkdir()
+        (data / "2026" / "12" / "16" / "new_000000.h5").symlink_to(shared)
+        assert verdict(data, _documents(data, data, ["2026/12/16/new_000000.h5"])) == []
+        # a link to something else, or outside the data directory, is refused
+        other = data / "other.h5"
+        other.write_bytes(b"x")
+        (data / "2026" / "12" / "16" / "wrong_000000.h5").symlink_to(other)
+        assert verdict(data, _documents(data, data, ["2026/12/16/wrong_000000.h5"]))
+        with tempfile.TemporaryDirectory() as elsewhere:
+            outside = pathlib.Path(elsewhere).resolve()
+            (outside / "x_000000.h5").symlink_to(shared)
+            assert verdict(data, _documents(data, outside, ["x_000000.h5"]))
+
+
 class _FakeCounter:
     """The image counter of a detector: a readback that can be read and subscribed to."""
 
