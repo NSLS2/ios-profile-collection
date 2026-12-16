@@ -133,6 +133,14 @@ def test_sim_start_does_not_leave_the_gateways_of_the_shell_enabled():
     assert done.stdout.strip().splitlines()[-1] == "None None 127.0.0.1 NO", done.stdout[-300:]
 
 
+def test_sim_start_points_the_xspress3_files_at_the_data_directory_of_the_simulation():
+    import tomllib
+
+    task = tomllib.loads((ROOT / "pixi.toml").read_text())["feature"]["sim"]["tasks"]["sim-start"]["cmd"]
+    assert "IOS_SIM_DATA_DIR" in task  # for the IOC and for the file below
+    assert "exec_files=sim/qs/zz-sim-paths.py" in task  # after the startup files, which build xs3
+
+
 class _FakeCounter:
     """The image counter of a detector: a readback that can be read and subscribed to."""
 
